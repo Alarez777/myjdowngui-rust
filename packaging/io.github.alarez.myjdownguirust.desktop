@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=myjdowngui-rust
+GenericName=JDownloader remote client
+GenericName[es]=Cliente remoto de JDownloader
+Comment=Fast native client for a remote JDownloader over My.JDownloader
+Comment[es]=Cliente nativo y rápido para un JDownloader remoto a través de My.JDownloader
+Exec=myjdowngui-rust
+Icon=io.github.alarez.myjdownguirust
+Terminal=false
+Categories=Network;FileTransfer;
+Keywords=jdownloader;download;downloads;myjd;myjdownloader;remote;
+StartupNotify=true
+StartupWMClass=io.github.alarez.myjdownguirust
+X-AppImage-Version=@VERSION@

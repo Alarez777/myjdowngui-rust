@@ -1,0 +1,22 @@
+[package]
+name = "myjdowngui-rust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Fast native desktop client for a remote JDownloader over My.JDownloader"
+
+[[bin]]
+name = "myjdowngui-rust"
+path = "src/main.rs"
+
+[dependencies]
+jd-core.workspace = true
+myjd.workspace = true
+serde.workspace = true
+toml = "1.1.5"
+dirs = "6.0.0"
+eframe = { version = "0.38.1", features = ["persistence"] }
+egui_extras = "0.38.1"
+egui-phosphor = "0.15.0"
+log = "0.4"
+env_logger = "0.11"

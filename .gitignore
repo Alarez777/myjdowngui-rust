@@ -1,0 +1,7 @@
+/target
+/dist
+*.AppImage
+*.AppImage.zsync
+*.env
+.env*
+/test-credentials.toml
