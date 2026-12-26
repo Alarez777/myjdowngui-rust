@@ -263,11 +263,25 @@ impl App {
         let now = Instant::now();
         let mut events: Vec<UiEvent> = Vec::new();
 
+        let pending_reveal = self.pending_reveal.take();
         if rows.is_empty() {
             self.rows_cache[idx] = rows;
             self.empty_table_message(ui, tab);
             return;
         }
+
+        // The package properties panel shrinks the table when it opens. If a
+        // package near the bottom is now hidden behind it, scroll just enough
+        // to keep the selected row (plus one row of margin when possible) in
+        // view. Only done on the frame the panel appears, so later manual
+        // scrolling is left alone.
+        let reveal_row = pending_reveal.and_then(|(pending_tab, key)| {
+            if pending_tab != tab {
+                return None;
+            }
+            let index = rows.iter().position(|row| row.key(packages) == key)?;
+            Some((index + 1).min(rows.len().saturating_sub(1)))
+        });
 
         let available_width = ui.available_width();
         // Key the table state on the scale actually used by this pass:
@@ -281,7 +295,7 @@ impl App {
             // would swallow those gestures.
             ui.style_mut().interaction.selectable_labels = false;
             if tab == Tab::Downloads {
-                TableBuilder::new(ui)
+                let builder = TableBuilder::new(ui)
                     .id_salt(format!("downloads_table_{zoom}"))
                     .striped(true)
                     .resizable(true)
@@ -294,7 +308,9 @@ impl App {
                     .column(Column::initial(92.0).at_least(70.0))
                     .column(Column::initial(78.0).at_least(60.0))
                     .column(Column::initial(118.0).at_least(85.0).clip(true))
-                    .column(Column::initial(122.0).at_least(90.0).clip(true))
+                    .column(Column::initial(122.0).at_least(90.0).clip(true));
+                let builder = if let Some(row) = reveal_row { builder.scroll_to_row(row, None) } else { builder };
+                builder
                     .header(28.0, |mut header| {
                         header.col(|ui| header_cell(ui, tr(lang, "col.name"), Some(SortKey::Name), sort, &mut events));
                         header.col(|ui| header_cell(ui, tr(lang, "col.host"), None, sort, &mut events));
@@ -328,7 +344,7 @@ impl App {
                         });
                     });
             } else {
-                TableBuilder::new(ui)
+                let builder = TableBuilder::new(ui)
                     .id_salt(format!("grabber_table_{zoom}"))
                     .striped(true)
                     .resizable(true)
@@ -338,7 +354,9 @@ impl App {
                     .column(Column::initial(120.0).at_least(80.0).clip(true))
                     .column(Column::initial(90.0).at_least(60.0).clip(true))
                     .column(Column::initial(130.0).at_least(90.0).clip(true))
-                    .column(Column::initial(130.0).at_least(90.0).clip(true))
+                    .column(Column::initial(130.0).at_least(90.0).clip(true));
+                let builder = if let Some(row) = reveal_row { builder.scroll_to_row(row, None) } else { builder };
+                builder
                     .header(28.0, |mut header| {
                         header.col(|ui| header_cell(ui, tr(lang, "col.name"), Some(SortKey::Name), sort, &mut events));
                         header.col(|ui| header_cell(ui, tr(lang, "col.host"), None, sort, &mut events));

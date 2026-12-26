@@ -264,6 +264,9 @@ pub struct App {
     pub(crate) dialog: Option<Dialog>,
     last_query_seq: u64,
     package_props: Option<PackagePropsForm>,
+    /// Row to bring into view in the next table pass, set when the package
+    /// properties panel appears and shrinks the table viewport.
+    pub(crate) pending_reveal: Option<(Tab, RowKey)>,
     folder_options: Option<FolderOptions>,
     folder_options_pending: bool,
 }
@@ -324,6 +327,7 @@ impl App {
             dialog: None,
             last_query_seq: 0,
             package_props: None,
+            pending_reveal: None,
             folder_options: None,
             folder_options_pending: false,
         };
@@ -1464,6 +1468,7 @@ impl App {
             _ => {
                 self.package_props =
                     Some(PackagePropsForm::new(tab, package_id, pkg_name, pkg_path, pkg_comment, pkg_priority));
+                self.pending_reveal = Some((tab, (RowKind::Package, package_id)));
                 request_archive = true;
             }
         }
