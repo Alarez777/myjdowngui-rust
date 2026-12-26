@@ -173,6 +173,13 @@ pub enum Dialog {
         urls: Vec<String>,
         copied: bool,
     },
+    ConfirmRemove {
+        tab: Tab,
+        link_ids: Vec<i64>,
+        package_ids: Vec<i64>,
+        count: usize,
+        dont_show: bool,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -1886,12 +1893,25 @@ impl App {
         }
     }
 
+    pub(crate) fn request_remove(&mut self, tab: Tab, link_ids: Vec<i64>, package_ids: Vec<i64>, count: usize) {
+        if self.config.confirm_delete {
+            self.dialog = Some(Dialog::ConfirmRemove { tab, link_ids, package_ids, count, dont_show: false });
+        } else {
+            self.core.send(Command::Remove { tab, link_ids, package_ids });
+            self.selection.clear();
+            self.anchor = None;
+            self.package_props = None;
+        }
+    }
+
     fn show_dialog(&mut self, ctx: &egui::Context) {
         let Some(mut dialog) = self.dialog.take() else { return };
         let lang = self.lang;
         let mut keep = true;
         let mut command: Option<Command> = None;
         let mut switch_to_grabber = false;
+        let mut save_skip_confirm = false;
+        let mut clear_selection = false;
 
         match &mut dialog {
             Dialog::AddLinks(form) => {
@@ -2303,8 +2323,63 @@ impl App {
                         });
                     });
             }
+            Dialog::ConfirmRemove { tab, link_ids, package_ids, count, dont_show } => {
+                egui::Window::new(tr(lang, "dialog.confirm_remove.title"))
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+                    .default_width(460.0)
+                    .show(ctx, |ui| {
+                        let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        ui.label(tr(lang, "dialog.confirm_remove.message"));
+                        ui.label(
+                            RichText::new(format!("{}: {count}", tr(lang, "dialog.confirm_remove.count")))
+                                .strong()
+                                .color(theme::ACCENT),
+                        );
+                        ui.label(RichText::new(tr(lang, "dialog.confirm_remove.note")).color(theme::MUTED).small());
+                        ui.add_space(6.0);
+                        ui.checkbox(dont_show, tr(lang, "dialog.confirm_remove.dont_show"));
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            if escape || ui.button(tr(lang, "dialog.confirm_remove.cancel")).clicked() {
+                                keep = false;
+                            }
+                            let confirm = ui
+                                .add(egui::Button::new(
+                                    RichText::new(tr(lang, "dialog.confirm_remove.confirm")).color(theme::RED),
+                                ))
+                                .clicked()
+                                || enter;
+                            if !escape && confirm {
+                                command = Some(Command::Remove {
+                                    tab: *tab,
+                                    link_ids: link_ids.clone(),
+                                    package_ids: package_ids.clone(),
+                                });
+                                if *dont_show {
+                                    save_skip_confirm = true;
+                                }
+                                clear_selection = true;
+                                keep = false;
+                            }
+                        });
+                    });
+            }
         }
 
+        if save_skip_confirm {
+            self.config.confirm_delete = false;
+            if let Err(e) = self.config.save() {
+                eprintln!("myjdowngui-rust: could not save config: {e}");
+            }
+        }
+        if clear_selection {
+            self.selection.clear();
+            self.anchor = None;
+            self.package_props = None;
+        }
         if let Some(command) = command {
             self.core.send(command);
             if switch_to_grabber {
@@ -2417,6 +2492,23 @@ impl eframe::App for App {
         if self.dialog.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.selection.clear();
             self.anchor = None;
+        }
+        let delete_pressed = self.dialog.is_none()
+            && self.state.connection == ConnectionStatus::Connected
+            && !ctx.egui_wants_keyboard_input()
+            && !self.selection.is_empty()
+            && ctx.input(|i| i.key_pressed(egui::Key::Delete));
+        if delete_pressed {
+            let tab = self.tab;
+            self.ensure_rows(tab);
+            let targets = self.selected_rows(tab);
+            if !targets.is_empty() {
+                let state = Arc::clone(&self.state);
+                let packages = tab_packages(&state, tab);
+                let (link_ids, package_ids) = collect_ids(packages, &targets);
+                let count = targets.len();
+                self.request_remove(tab, link_ids, package_ids, count);
+            }
         }
 
         let busy = self.state.is_running()

@@ -42,6 +42,8 @@ pub struct Config {
     /// Interface scale in percent; 100 is the default size.
     #[serde(default = "default_zoom")]
     pub zoom_percent: u16,
+    /// Ask for confirmation before removing items from the list.
+    pub confirm_delete: bool,
     /// Extra direct addresses keyed by device id or name.
     pub direct_addresses: BTreeMap<String, Vec<String>>,
 }
@@ -57,6 +59,7 @@ impl Default for Config {
             events: true,
             remember_credentials: true,
             zoom_percent: default_zoom(),
+            confirm_delete: true,
             direct_addresses: BTreeMap::new(),
         }
     }
@@ -198,6 +201,7 @@ mod tests {
         assert!(cfg.events);
         assert!(cfg.email.is_none());
         assert_eq!(cfg.zoom_percent, 100);
+        assert!(cfg.confirm_delete);
     }
 
     #[test]
@@ -212,6 +216,7 @@ mod tests {
             events: false,
             remember_credentials: false,
             zoom_percent: 150,
+            confirm_delete: false,
             ..Default::default()
         };
         cfg.direct_addresses.insert("jd2@docker".into(), vec!["http://192.168.1.30:3129".into()]);
@@ -222,6 +227,7 @@ mod tests {
         assert_eq!(back.language.as_deref(), Some("es"));
         assert!(!back.direct && !back.events && !back.remember_credentials);
         assert_eq!(back.zoom_percent, 150);
+        assert!(!back.confirm_delete);
         assert_eq!(back.direct_addresses["jd2@docker"], vec!["http://192.168.1.30:3129"]);
     }
 

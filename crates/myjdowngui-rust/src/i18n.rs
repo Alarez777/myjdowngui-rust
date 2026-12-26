@@ -337,6 +337,21 @@ const STRINGS: &[(&str, &str, &str)] = &[
         "No se detectaron archivos comprimidos en este paquete.",
         "No archives detected in this package.",
     ),
+    ("dialog.confirm_remove.title", "¿Estás seguro?", "Are you sure?"),
+    (
+        "dialog.confirm_remove.message",
+        "Se quitarán de la lista los elementos seleccionados.",
+        "The selected items will be removed from the list.",
+    ),
+    ("dialog.confirm_remove.count", "Elementos seleccionados", "Selected items"),
+    (
+        "dialog.confirm_remove.note",
+        "Los archivos ya descargados no se borrarán del disco.",
+        "Already downloaded files will not be deleted from disk.",
+    ),
+    ("dialog.confirm_remove.confirm", "Quitar", "Remove"),
+    ("dialog.confirm_remove.cancel", "Cancelar", "Cancel"),
+    ("dialog.confirm_remove.dont_show", "No volver a mostrar esta ventana", "Don't show this window again"),
 ];
 
 pub fn tr(lang: Lang, key: &str) -> &'static str {

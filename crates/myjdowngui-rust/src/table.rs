@@ -164,7 +164,7 @@ impl App {
             MenuAction::Priority(priority) => {
                 self.core.send(jd_core::Command::SetPriority { tab, link_ids, package_ids, priority })
             }
-            MenuAction::Remove => self.core.send(jd_core::Command::Remove { tab, link_ids, package_ids }),
+            MenuAction::Remove => self.request_remove(tab, link_ids, package_ids, targets.len()),
             MenuAction::MoveToDownloads => self.core.send(jd_core::Command::MoveToDownloads { link_ids, package_ids }),
             MenuAction::Rename => {
                 if targets.len() != 1 {
