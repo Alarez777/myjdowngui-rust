@@ -1512,244 +1512,222 @@ impl App {
                 .fold(0.0_f32, f32::max)
                     + 16.0;
 
-                egui::Grid::new("package_props_grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 6.0;
+                let label_height = ui.spacing().interact_size.y;
+                let label_cell = |ui: &mut egui::Ui, text: &str| {
                     ui.allocate_ui_with_layout(
-                        egui::vec2(label_width, ui.spacing().interact_size.y),
+                        egui::vec2(label_width, label_height),
                         Layout::right_to_left(Align::Center),
                         |ui| {
-                            ui.label(RichText::new(tr(lang, "props.name")).color(theme::MUTED));
+                            ui.label(RichText::new(text).color(theme::MUTED));
                         },
                     );
-                    {
-                        let edit = ui.add_enabled(
-                            connected,
-                            egui::TextEdit::singleline(&mut form.name)
-                                .desired_width(f32::INFINITY)
-                                .hint_text(tr(lang, "props.name")),
-                        );
-                        if edit.lost_focus() {
-                            let trimmed = form.name.trim().to_string();
-                            if trimmed.is_empty() {
-                                form.name.clone_from(&form.committed_name);
-                            } else if trimmed != form.committed_name {
-                                command = Some(Command::RenamePackage {
+                };
+
+                ui.horizontal(|ui| {
+                    label_cell(ui, tr(lang, "props.name"));
+                    let edit = ui.add_enabled(
+                        connected,
+                        egui::TextEdit::singleline(&mut form.name)
+                            .desired_width(ui.available_width())
+                            .hint_text(tr(lang, "props.name")),
+                    );
+                    if edit.lost_focus() {
+                        let trimmed = form.name.trim().to_string();
+                        if trimmed.is_empty() {
+                            form.name.clone_from(&form.committed_name);
+                        } else if trimmed != form.committed_name {
+                            command = Some(Command::RenamePackage {
+                                tab: form.tab,
+                                package_id: form.package_id,
+                                name: trimmed.clone(),
+                            });
+                            form.name.clone_from(&trimmed);
+                            form.committed_name = trimmed;
+                        } else {
+                            form.name = trimmed;
+                        }
+                    }
+                });
+
+                ui.horizontal(|ui| {
+                    label_cell(ui, tr(lang, "props.save_to"));
+                    let explore_width = 118.0;
+                    let path_width = (ui.available_width() - explore_width - 8.0).max(160.0);
+                    let edit = ui.add_enabled(
+                        connected,
+                        egui::TextEdit::singleline(&mut form.path)
+                            .desired_width(path_width)
+                            .hint_text(tr(lang, "dialog.path.hint")),
+                    );
+                    if edit.lost_focus() {
+                        let trimmed = form.path.trim().to_string();
+                        if trimmed.is_empty() {
+                            form.path.clone_from(&form.committed_path);
+                        } else {
+                            let display =
+                                pretty_package_path(&trimmed, &form.committed_name, form.subfolder_by_package);
+                            if display != form.committed_path {
+                                let effective = resolve_package_path(&display, &form.committed_name);
+                                command = Some(Command::SetDownloadDirectory {
                                     tab: form.tab,
-                                    package_id: form.package_id,
-                                    name: trimmed.clone(),
+                                    directory: effective,
+                                    package_ids: vec![form.package_id],
                                 });
-                                form.name.clone_from(&trimmed);
-                                form.committed_name = trimmed;
+                                form.path.clone_from(&display);
+                                form.committed_path = display;
                             } else {
-                                form.name = trimmed;
+                                form.path = display;
                             }
                         }
                     }
-                    ui.end_row();
-
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(label_width, ui.spacing().interact_size.y),
-                        Layout::right_to_left(Align::Center),
-                        |ui| {
-                            ui.label(RichText::new(tr(lang, "props.save_to")).color(theme::MUTED));
-                        },
-                    );
-                    ui.horizontal(|ui| {
-                        let explore_width = 118.0;
-                        let path_width = (ui.available_width() - explore_width - 8.0).max(160.0);
-                        let edit = ui.add_enabled(
-                            connected,
-                            egui::TextEdit::singleline(&mut form.path)
-                                .desired_width(path_width)
-                                .hint_text(tr(lang, "dialog.path.hint")),
-                        );
-                        if edit.lost_focus() {
-                            let trimmed = form.path.trim().to_string();
-                            if trimmed.is_empty() {
-                                form.path.clone_from(&form.committed_path);
-                            } else {
-                                let display =
-                                    pretty_package_path(&trimmed, &form.committed_name, form.subfolder_by_package);
-                                if display != form.committed_path {
-                                    let effective = resolve_package_path(&display, &form.committed_name);
-                                    command = Some(Command::SetDownloadDirectory {
-                                        tab: form.tab,
-                                        directory: effective,
-                                        package_ids: vec![form.package_id],
-                                    });
-                                    form.path.clone_from(&display);
-                                    form.committed_path = display;
-                                } else {
-                                    form.path = display;
-                                }
-                            }
-                        }
-                        let explore_label = format!("{} {}", icon::FOLDER_OPEN, tr(lang, "props.explore"));
-                        ui.add_enabled_ui(connected, |ui| {
-                            ui.menu_button(explore_label, |ui| {
-                                let Some(options) = folder_options.as_ref() else {
-                                    request_folder_options = true;
-                                    ui.horizontal(|ui| {
-                                        ui.spinner();
-                                        ui.label(tr(lang, "props.loading_folders"));
-                                    });
-                                    return;
-                                };
-                                if options.history.is_empty() && options.roots.is_empty() {
-                                    ui.label(RichText::new(tr(lang, "props.no_folders")).color(theme::MUTED).small());
-                                    return;
-                                }
-                                if !options.history.is_empty() {
-                                    ui.label(
-                                        RichText::new(tr(lang, "props.recent_folders")).color(theme::MUTED).small(),
-                                    );
-                                    for folder in &options.history {
-                                        if ui.button(folder).clicked() {
-                                            let effective = resolve_package_path(folder, &form.committed_name);
-                                            form.path.clone_from(folder);
-                                            form.committed_path.clone_from(folder);
-                                            command = Some(Command::SetDownloadDirectory {
-                                                tab: form.tab,
-                                                directory: effective,
-                                                package_ids: vec![form.package_id],
-                                            });
-                                            ui.close();
-                                        }
-                                    }
-                                }
-                                if !options.roots.is_empty() {
-                                    if !options.history.is_empty() {
-                                        ui.separator();
-                                    }
-                                    ui.label(RichText::new(tr(lang, "props.mounts")).color(theme::MUTED).small());
-                                    for root in &options.roots {
-                                        if ui.button(root).clicked() {
-                                            let effective = resolve_package_path(root, &form.committed_name);
-                                            form.path.clone_from(root);
-                                            form.committed_path.clone_from(root);
-                                            command = Some(Command::SetDownloadDirectory {
-                                                tab: form.tab,
-                                                directory: effective,
-                                                package_ids: vec![form.package_id],
-                                            });
-                                            ui.close();
-                                        }
-                                    }
-                                }
-                            });
-                        });
-                    });
-                    ui.end_row();
-
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(label_width, ui.spacing().interact_size.y),
-                        Layout::right_to_left(Align::Center),
-                        |ui| {
-                            ui.label(RichText::new(tr(lang, "props.comment")).color(theme::MUTED));
-                        },
-                    );
-                    ui.horizontal(|ui| {
-                        let priority_width = 132.0;
-                        let comment_width = (ui.available_width() - priority_width - 8.0).max(160.0);
-                        let edit = ui.add_enabled(
-                            connected,
-                            egui::TextEdit::singleline(&mut form.comment)
-                                .desired_width(comment_width)
-                                .hint_text(tr(lang, "props.comment_hint")),
-                        );
-                        if edit.lost_focus() {
-                            let trimmed = form.comment.trim().to_string();
-                            if trimmed != form.committed_comment {
-                                command = Some(Command::SetComment {
-                                    tab: form.tab,
-                                    link_ids: Vec::new(),
-                                    package_ids: vec![form.package_id],
-                                    all_package_links: false,
-                                    comment: trimmed.clone(),
+                    let explore_label = format!("{} {}", icon::FOLDER_OPEN, tr(lang, "props.explore"));
+                    ui.add_enabled_ui(connected, |ui| {
+                        ui.menu_button(explore_label, |ui| {
+                            let Some(options) = folder_options.as_ref() else {
+                                request_folder_options = true;
+                                ui.horizontal(|ui| {
+                                    ui.spinner();
+                                    ui.label(tr(lang, "props.loading_folders"));
                                 });
-                                form.comment.clone_from(&trimmed);
-                                form.committed_comment = trimmed;
-                            } else {
-                                form.comment = trimmed;
+                                return;
+                            };
+                            if options.history.is_empty() && options.roots.is_empty() {
+                                ui.label(RichText::new(tr(lang, "props.no_folders")).color(theme::MUTED).small());
+                                return;
                             }
-                        }
-                        egui::ComboBox::from_id_salt("package_props_priority")
-                            .selected_text(priority_label(lang, &form.priority))
-                            .width(priority_width)
-                            .show_ui(ui, |ui| {
-                                for priority in priorities() {
-                                    let selected = form.priority == *priority;
-                                    if ui
-                                        .add_enabled(
-                                            connected,
-                                            egui::Button::selectable(selected, priority_label(lang, priority)),
-                                        )
-                                        .clicked()
-                                    {
-                                        form.priority = (*priority).to_string();
-                                        form.committed_priority = form.priority.clone();
-                                        command = Some(Command::SetPriority {
+                            if !options.history.is_empty() {
+                                ui.label(RichText::new(tr(lang, "props.recent_folders")).color(theme::MUTED).small());
+                                for folder in &options.history {
+                                    if ui.button(folder).clicked() {
+                                        let effective = resolve_package_path(folder, &form.committed_name);
+                                        form.path.clone_from(folder);
+                                        form.committed_path.clone_from(folder);
+                                        command = Some(Command::SetDownloadDirectory {
                                             tab: form.tab,
-                                            link_ids: Vec::new(),
+                                            directory: effective,
                                             package_ids: vec![form.package_id],
-                                            priority: (*priority).to_string(),
                                         });
                                         ui.close();
                                     }
                                 }
-                            });
-                    });
-                    ui.end_row();
-
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(label_width, ui.spacing().interact_size.y),
-                        Layout::right_to_left(Align::Center),
-                        |ui| {
-                            ui.label(RichText::new(tr(lang, "props.archive_password")).color(theme::MUTED));
-                        },
-                    );
-                    ui.horizontal(|ui| {
-                        let auto_width = 230.0;
-                        let password_width = (ui.available_width() - auto_width - 8.0).max(140.0);
-                        let password_edit = ui
-                            .add_enabled(
-                                connected && archive_ready,
-                                egui::TextEdit::singleline(&mut form.archive_password)
-                                    .password(true)
-                                    .desired_width(password_width)
-                                    .hint_text(tr(lang, "props.archive_password_hint")),
-                            )
-                            .on_disabled_hover_text(archive_hint);
-                        if password_edit.lost_focus() {
-                            if form.archive_password.is_empty() {
-                                form.archive_password.clone_from(&form.committed_archive_password);
-                            } else if form.archive_password != form.committed_archive_password {
-                                command = Some(Command::SetPackageArchivePassword {
-                                    package_ids: vec![form.package_id],
-                                    password: form.archive_password.clone(),
-                                });
-                                form.committed_archive_password.clone_from(&form.archive_password);
                             }
-                        }
-                        let mut auto = form.auto_extract;
-                        let auto_response = ui
-                            .add_enabled(
-                                connected && archive_ready,
-                                egui::Checkbox::new(&mut auto, tr(lang, "props.auto_extract")),
-                            )
-                            .on_disabled_hover_text(archive_hint);
-                        if auto_response.changed() {
-                            form.auto_extract = auto;
-                            form.committed_auto_extract = auto;
-                            command = Some(Command::SetPackageAutoExtract {
-                                package_ids: vec![form.package_id],
-                                enabled: auto,
-                            });
-                        }
-                        if archive_pending {
-                            ui.spinner();
-                        }
+                            if !options.roots.is_empty() {
+                                if !options.history.is_empty() {
+                                    ui.separator();
+                                }
+                                ui.label(RichText::new(tr(lang, "props.mounts")).color(theme::MUTED).small());
+                                for root in &options.roots {
+                                    if ui.button(root).clicked() {
+                                        let effective = resolve_package_path(root, &form.committed_name);
+                                        form.path.clone_from(root);
+                                        form.committed_path.clone_from(root);
+                                        command = Some(Command::SetDownloadDirectory {
+                                            tab: form.tab,
+                                            directory: effective,
+                                            package_ids: vec![form.package_id],
+                                        });
+                                        ui.close();
+                                    }
+                                }
+                            }
+                        });
                     });
-                    ui.end_row();
+                });
+
+                ui.horizontal(|ui| {
+                    label_cell(ui, tr(lang, "props.comment"));
+                    let priority_width = 132.0;
+                    let comment_width = (ui.available_width() - priority_width - 8.0).max(160.0);
+                    let edit = ui.add_enabled(
+                        connected,
+                        egui::TextEdit::singleline(&mut form.comment)
+                            .desired_width(comment_width)
+                            .hint_text(tr(lang, "props.comment_hint")),
+                    );
+                    if edit.lost_focus() {
+                        let trimmed = form.comment.trim().to_string();
+                        if trimmed != form.committed_comment {
+                            command = Some(Command::SetComment {
+                                tab: form.tab,
+                                link_ids: Vec::new(),
+                                package_ids: vec![form.package_id],
+                                all_package_links: false,
+                                comment: trimmed.clone(),
+                            });
+                            form.comment.clone_from(&trimmed);
+                            form.committed_comment = trimmed;
+                        } else {
+                            form.comment = trimmed;
+                        }
+                    }
+                    egui::ComboBox::from_id_salt("package_props_priority")
+                        .selected_text(priority_label(lang, &form.priority))
+                        .width(priority_width)
+                        .show_ui(ui, |ui| {
+                            for priority in priorities() {
+                                let selected = form.priority == *priority;
+                                if ui
+                                    .add_enabled(
+                                        connected,
+                                        egui::Button::selectable(selected, priority_label(lang, priority)),
+                                    )
+                                    .clicked()
+                                {
+                                    form.priority = (*priority).to_string();
+                                    form.committed_priority = form.priority.clone();
+                                    command = Some(Command::SetPriority {
+                                        tab: form.tab,
+                                        link_ids: Vec::new(),
+                                        package_ids: vec![form.package_id],
+                                        priority: (*priority).to_string(),
+                                    });
+                                    ui.close();
+                                }
+                            }
+                        });
+                });
+
+                ui.horizontal(|ui| {
+                    label_cell(ui, tr(lang, "props.archive_password"));
+                    let auto_width = 230.0;
+                    let password_width = (ui.available_width() - auto_width - 8.0).max(140.0);
+                    let password_edit = ui
+                        .add_enabled(
+                            connected && archive_ready,
+                            egui::TextEdit::singleline(&mut form.archive_password)
+                                .password(true)
+                                .desired_width(password_width)
+                                .hint_text(tr(lang, "props.archive_password_hint")),
+                        )
+                        .on_disabled_hover_text(archive_hint);
+                    if password_edit.lost_focus() {
+                        if form.archive_password.is_empty() {
+                            form.archive_password.clone_from(&form.committed_archive_password);
+                        } else if form.archive_password != form.committed_archive_password {
+                            command = Some(Command::SetPackageArchivePassword {
+                                package_ids: vec![form.package_id],
+                                password: form.archive_password.clone(),
+                            });
+                            form.committed_archive_password.clone_from(&form.archive_password);
+                        }
+                    }
+                    let mut auto = form.auto_extract;
+                    let auto_response = ui
+                        .add_enabled(
+                            connected && archive_ready,
+                            egui::Checkbox::new(&mut auto, tr(lang, "props.auto_extract")),
+                        )
+                        .on_disabled_hover_text(archive_hint);
+                    if auto_response.changed() {
+                        form.auto_extract = auto;
+                        form.committed_auto_extract = auto;
+                        command =
+                            Some(Command::SetPackageAutoExtract { package_ids: vec![form.package_id], enabled: auto });
+                    }
+                    if archive_pending {
+                        ui.spinner();
+                    }
                 });
             });
 
