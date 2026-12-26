@@ -708,6 +708,15 @@ fn context_menu(
     let stop_marked = selection_is_stop_mark(state, packages, &targets);
 
     ui.add_enabled_ui(available, |ui| {
+        // LinkGrabber: JDownloader's first context action is adding the
+        // selection to the download list and starting it.
+        if tab == Tab::Grabber
+            && ui.button(format!("{}  {}", icon::DOWNLOAD, tr(lang, "action.move_to_downloads"))).clicked()
+        {
+            events.push(UiEvent::Menu(MenuAction::MoveToDownloads));
+            ui.close();
+        }
+
         // Settings
         ui.menu_button(format!("{}  {}", icon::GEAR, tr(lang, "menu.settings")), |ui| {
             if ui.button(format!("{}  {}", icon::GLOBE, tr(lang, "action.check_online"))).clicked() {
@@ -745,13 +754,6 @@ fn context_menu(
                 }
             });
         });
-
-        if tab == Tab::Grabber
-            && ui.button(format!("{}  {}", icon::DOWNLOAD, tr(lang, "action.move_to_downloads"))).clicked()
-        {
-            events.push(UiEvent::Menu(MenuAction::MoveToDownloads));
-            ui.close();
-        }
 
         let enable_label = if all_enabled {
             format!("{}  {}", icon::X, tr(lang, "action.disable"))

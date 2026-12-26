@@ -205,7 +205,7 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("action.reset", "Reiniciar", "Reset"),
     ("action.rename", "Renombrar…", "Rename…"),
     ("action.remove", "Quitar de la lista", "Remove from list"),
-    ("action.move_to_downloads", "Mover a Descargas", "Move to Downloads"),
+    ("action.move_to_downloads", "Añadir e Iniciar Descargas", "Add and Start Downloads"),
     ("action.priority", "Prioridad", "Priority"),
     ("priority.highest", "Máxima", "Highest"),
     ("priority.high", "Alta", "High"),

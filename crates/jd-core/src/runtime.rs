@@ -86,6 +86,7 @@ pub enum Command {
         link_ids: Vec<i64>,
         package_ids: Vec<i64>,
     },
+    /// Add the LinkGrabber selection to the download list and start it.
     MoveToDownloads {
         link_ids: Vec<i64>,
         package_ids: Vec<i64>,
@@ -1093,7 +1094,10 @@ fn perform(api: &mut JdApi, command: &Command) -> myjd::Result<()> {
         }
         Command::ForceDownload { link_ids, package_ids } => api.force_download(link_ids, package_ids),
         Command::Reset { link_ids, package_ids } => api.reset(link_ids, package_ids),
-        Command::MoveToDownloads { link_ids, package_ids } => api.move_to_downloads(link_ids, package_ids),
+        Command::MoveToDownloads { link_ids, package_ids } => {
+            api.move_to_downloads(link_ids, package_ids)?;
+            api.start()
+        }
         Command::ClearGrabber => api.clear_grabber(),
         Command::AddLinks(req) => api.add_links(req),
         Command::SkipCaptcha { id } => api.skip_captcha(*id),
