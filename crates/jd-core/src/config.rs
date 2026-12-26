@@ -44,6 +44,12 @@ pub struct Config {
     pub zoom_percent: u16,
     /// Ask for confirmation before removing items from the list.
     pub confirm_delete: bool,
+    /// Listen locally for browser Click'N'Load requests.
+    pub cnl_enabled: bool,
+    /// Local loopback port for the Click'N'Load server (default 9666).
+    pub cnl_port: u16,
+    /// Device id/name that receives Click'N'Load packages without asking.
+    pub cnl_default_device: Option<String>,
     /// Extra direct addresses keyed by device id or name.
     pub direct_addresses: BTreeMap<String, Vec<String>>,
 }
@@ -60,6 +66,9 @@ impl Default for Config {
             remember_credentials: true,
             zoom_percent: default_zoom(),
             confirm_delete: true,
+            cnl_enabled: true,
+            cnl_port: 9666,
+            cnl_default_device: None,
             direct_addresses: BTreeMap::new(),
         }
     }
@@ -202,6 +211,9 @@ mod tests {
         assert!(cfg.email.is_none());
         assert_eq!(cfg.zoom_percent, 100);
         assert!(cfg.confirm_delete);
+        assert!(cfg.cnl_enabled);
+        assert_eq!(cfg.cnl_port, 9666);
+        assert!(cfg.cnl_default_device.is_none());
     }
 
     #[test]

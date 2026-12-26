@@ -3,6 +3,7 @@
 
 pub mod api;
 pub mod cache;
+pub mod cnl;
 pub mod config;
 pub mod model;
 pub mod runtime;

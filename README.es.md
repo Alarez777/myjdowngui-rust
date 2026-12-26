@@ -24,6 +24,7 @@ Cliente de escritorio nativo y enfocado en rendimiento para controlar un **JDown
 - Búsqueda, ordenación local por columnas (clic en la columna activa vuelve al orden del servidor), selección múltiple (clic, Ctrl+clic, Mayús+clic) y menú contextual completo.
 - **Barra de selección siempre visible**: sin selección ofrece seleccionar todo o solo paquetes; al seleccionar muestra las acciones, botones para subir/bajar lo seleccionado y quitar selección (también con Esc). Las filas no seleccionan texto al arrastrar para que clic y doble clic (expandir/contraer paquete) funcionen siempre.
 - **Tecla Suprimir**: pide confirmación antes de quitar la selección (con opción de no volver a mostrar, guardada en `config.toml`); Enter confirma y Esc cancela.
+- **Click'N'Load sin extensión del navegador**: listener local en `127.0.0.1:9666` que captura paquetes Click'N'Load del navegador y los reenvía al JDownloader remoto; automático con una instancia, selector con varias, instancia predeterminada opcional y petición de foco.
 - Acciones: iniciar, detener, pausar/reanudar, habilitar/deshabilitar, forzar descarga, reiniciar, prioridad, renombrar, comprobar estado en línea, ver/copiar URLs de descarga, carpeta y contraseña de descarga, marca de parada, reanudar, separar por servidor, mover a nuevo paquete, ajustes de archivo (extraer ahora, lista de contraseñas de archivo, carpeta de extracción y opciones tras extraer), limpieza selectiva y añadir e iniciar descargas desde LinkGrabber.
 - Diálogo para **añadir enlaces** (paquete, carpeta remota, contraseñas, prioridad, inicio automático).
 - **Panel de propiedades del paquete**: al seleccionar un único paquete aparece un panel inferior estilo JDownloader con nombre, ruta de guardado (muestra `/output/<jd:packagename>` cuando la regla de subcarpeta por paquete está activa, con carpetas recientes y puntos de montaje en «Explorar»), comentario, prioridad, contraseña del archivo y auto extracción; los cambios se aplican al pulsar Enter o al salir del campo. El ancho de las etiquetas se calcula con el texto real, así que se ven completas con cualquier zoom y en ambos idiomas. Al abrirse el panel para un paquete cercano al final de la lista, la tabla se desplaza lo justo para mantenerlo visible.
@@ -58,6 +59,18 @@ Para obtener el mejor rendimiento, evita el relay de My.JDownloader. La app usa 
 4. Reinicia JDownloader después de cambiar estos ajustes.
 
 El indicador de ruta en la cabecera muestra si está activa la conexión directa (`Directo` verde) o el relay de respaldo (`Relay` ámbar).
+
+## Click'N'Load
+
+La app puede recibir paquetes Click'N'Load directamente, sin la extensión del navegador de My.JDownloader, mientras esté abierta y con sesión iniciada:
+
+- Escucha en local en `127.0.0.1:9666` e implementa los endpoints de detección y de paquetes (`/jdcheck.js`, `/crossdomain.xml`, `/flash/add`, `/flash/addcrypted2`, `/flashgot_add`).
+- Con **una sola instancia** de JDownloader el paquete se añade automáticamente.
+- Con **varias instancias** se abre un diálogo para elegir a cuál enviarlo; la elección se puede recordar como predeterminada.
+- La instancia predeterminada y el puerto local se cambian desde el menú de la app **⋯ → Click'N'Load…**.
+- La app pide el foco al capturar un paquete (los compositores Wayland pueden ignorar la petición de foco).
+- Desactiva otras extensiones o servidores CNL locales que usen el mismo puerto para evitar conflictos.
+- Los paquetes CNL2 cifrados se soportan para los formatos comunes de clave `jk`; los scripts ofuscados no soportados muestran un error claro en lugar de ejecutar JavaScript arbitrario.
 
 ## Arquitectura
 
@@ -137,7 +150,7 @@ Cumplimiento AppImage:
 
 ## Configuración y datos
 
-La app crea su configuración automáticamente; en uso normal no hace falta editar ficheros. Las opciones de interfaz (idioma, zoom, recordar credenciales, confirmación al eliminar, etc.) están disponibles desde la app, y la conexión directa se configura en los Ajustes avanzados de JDownloader como se explica arriba.
+La app crea su configuración automáticamente; en uso normal no hace falta editar ficheros. Las opciones de interfaz (idioma, zoom, recordar credenciales, confirmación al eliminar, puerto/instancia predeterminada de Click'N'Load, etc.) están disponibles desde la app, y la conexión directa se configura en los Ajustes avanzados de JDownloader como se explica arriba.
 
 - `~/.config/myjdowngui-rust/config.toml` — configuración de la app, permisos `0600`.
 - `~/.cache/myjdowngui-rust/devices/<id>.snap.zst` — último snapshot conocido por dispositivo, permisos `0600`.

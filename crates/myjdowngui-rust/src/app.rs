@@ -1,14 +1,15 @@
 //! eframe application: login, header, banners, dialogs and the selection
 //! toolbar. The table itself lives in `table.rs`.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align, Align2, Color32, FontId, Layout, RichText, Stroke};
 use egui_phosphor::regular as icon;
 use jd_core::api::{AddLinks, ArchiveToggle, CleanupAction};
+use jd_core::cnl::{CnlPackage, CnlServer};
 use jd_core::config::{Config, keyring_password};
 use jd_core::model::{Row, RowKey, RowKind, Sort, SortKey, Tab, collect_ids, plan_reorder, priorities};
 use jd_core::runtime::{Command, CoreHandle, LoginRequest};
@@ -180,6 +181,16 @@ pub enum Dialog {
         count: usize,
         dont_show: bool,
     },
+    CnlChoose {
+        package: CnlPackage,
+        remember: bool,
+    },
+    CnlSettings {
+        enabled: bool,
+        port: String,
+        default_device: Option<String>,
+        error: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -269,6 +280,10 @@ pub struct App {
     pub(crate) pending_reveal: Option<(Tab, RowKey)>,
     folder_options: Option<FolderOptions>,
     folder_options_pending: bool,
+    cnl_server: Option<CnlServer>,
+    cnl_rx: Option<Receiver<CnlPackage>>,
+    cnl_error: Option<String>,
+    cnl_queue: VecDeque<CnlPackage>,
 }
 
 impl App {
@@ -277,7 +292,8 @@ impl App {
         let config = Config::load();
         cc.egui_ctx.set_zoom_factor(f32::from(config.zoom_percent) / 100.0);
         let ctx = cc.egui_ctx.clone();
-        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || ctx.request_repaint());
+        let wake_ctx = ctx.clone();
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake_ctx.request_repaint());
         let store = SnapshotStore::new(SnapshotStore::default_location());
         let (core, states) = CoreHandle::spawn(store, wake);
         let lang = Lang::detect(config.language.as_deref());
@@ -330,11 +346,102 @@ impl App {
             pending_reveal: None,
             folder_options: None,
             folder_options_pending: false,
+            cnl_server: None,
+            cnl_rx: None,
+            cnl_error: None,
+            cnl_queue: VecDeque::new(),
         };
+        app.restart_cnl(&ctx);
         if auto_login {
             app.submit_login(false);
         }
         app
+    }
+
+    fn restart_cnl(&mut self, ctx: &egui::Context) {
+        self.cnl_server = None;
+        self.cnl_rx = None;
+        self.cnl_error = None;
+        if !self.config.cnl_enabled {
+            return;
+        }
+        let wake_ctx = ctx.clone();
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || wake_ctx.request_repaint());
+        match jd_core::cnl::start(self.config.cnl_port, wake) {
+            Ok((server, rx)) => {
+                self.cnl_server = Some(server);
+                self.cnl_rx = Some(rx);
+            }
+            Err(e) => self.cnl_error = Some(e),
+        }
+    }
+
+    fn poll_cnl(&mut self, ctx: &egui::Context) {
+        let mut received = false;
+        let mut disconnected = false;
+        if let Some(rx) = &self.cnl_rx {
+            loop {
+                match rx.try_recv() {
+                    Ok(package) => {
+                        self.cnl_queue.push_back(package);
+                        received = true;
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        disconnected = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if disconnected {
+            self.cnl_rx = None;
+        }
+        if received {
+            focus_app(ctx);
+        }
+
+        loop {
+            if self.cnl_queue.is_empty()
+                || self.state.connection != ConnectionStatus::Connected
+                || self.dialog.is_some()
+            {
+                break;
+            }
+            let devices = self.state.devices.clone();
+            if devices.is_empty() {
+                break;
+            }
+            let Some(package) = self.cnl_queue.front().cloned() else { break };
+            let default = self.config.cnl_default_device.as_deref();
+            let target = devices
+                .iter()
+                .find(|device| {
+                    default.is_some_and(|wanted| device.id == wanted || device.name.eq_ignore_ascii_case(wanted))
+                })
+                .cloned()
+                .or_else(|| (devices.len() == 1).then(|| devices[0].clone()));
+            match target {
+                Some(device) => {
+                    self.cnl_queue.pop_front();
+                    let active = self.state.device_id.as_deref() == Some(device.id.as_str());
+                    self.core
+                        .send(Command::AddLinksToDevice { device_id: device.id, req: add_links_from_cnl(&package) });
+                    if active {
+                        self.tab = Tab::Grabber;
+                        self.selection.clear();
+                        self.anchor = None;
+                    }
+                    focus_app(ctx);
+                }
+                None => {
+                    self.cnl_queue.pop_front();
+                    self.dialog = Some(Dialog::CnlChoose { package, remember: false });
+                    focus_app(ctx);
+                    break;
+                }
+            }
+        }
     }
 
     fn drain_states(&mut self) {
@@ -776,6 +883,7 @@ impl App {
         let mut new_lang: Option<Lang> = None;
         let mut new_zoom: Option<u16> = None;
         let mut open_add = false;
+        let mut open_cnl = false;
         let ctx = ui.ctx().clone();
         let zoom_now = self.zoom_percent;
         let mut filter_text = match tab {
@@ -862,6 +970,10 @@ impl App {
                 ui.menu_button(icon::DOTS_THREE, |ui| {
                     if ui.button(format!("{}  {}", icon::ARROW_CLOCKWISE, tr(lang, "header.refresh"))).clicked() {
                         command = Some(Command::RefreshNow);
+                        ui.close();
+                    }
+                    if ui.button(format!("{}  {}", icon::LINK_SIMPLE, tr(lang, "menu.cnl"))).clicked() {
+                        open_cnl = true;
                         ui.close();
                     }
                     ui.separator();
@@ -1018,6 +1130,14 @@ impl App {
         if open_add {
             self.dialog = Some(Dialog::AddLinks(AddLinksForm::default()));
         }
+        if open_cnl {
+            self.dialog = Some(Dialog::CnlSettings {
+                enabled: self.config.cnl_enabled,
+                port: self.config.cnl_port.to_string(),
+                default_device: self.config.cnl_default_device.clone(),
+                error: self.cnl_error.clone(),
+            });
+        }
         if let Some(lang) = new_lang {
             self.set_lang(lang);
         }
@@ -1048,6 +1168,7 @@ impl App {
         let mut new_lang: Option<Lang> = None;
         let mut new_zoom: Option<u16> = None;
         let mut open_add = false;
+        let mut open_cnl = false;
         let mut filter_text = match tab {
             Tab::Downloads => self.filter_downloads.clone(),
             Tab::Grabber => self.filter_grabber.clone(),
@@ -1081,6 +1202,10 @@ impl App {
                 ui.menu_button(icon::DOTS_THREE, |ui| {
                     if ui.button(format!("{}  {}", icon::ARROW_CLOCKWISE, tr(lang, "header.refresh"))).clicked() {
                         command = Some(Command::RefreshNow);
+                        ui.close();
+                    }
+                    if ui.button(format!("{}  {}", icon::LINK_SIMPLE, tr(lang, "menu.cnl"))).clicked() {
+                        open_cnl = true;
                         ui.close();
                     }
                     ui.separator();
@@ -1245,6 +1370,14 @@ impl App {
         if open_add {
             self.dialog = Some(Dialog::AddLinks(AddLinksForm::default()));
         }
+        if open_cnl {
+            self.dialog = Some(Dialog::CnlSettings {
+                enabled: self.config.cnl_enabled,
+                port: self.config.cnl_port.to_string(),
+                default_device: self.config.cnl_default_device.clone(),
+                error: self.cnl_error.clone(),
+            });
+        }
         if let Some(lang) = new_lang {
             self.set_lang(lang);
         }
@@ -1385,6 +1518,15 @@ impl App {
                 .color(if self.state.events_live { theme::GREEN } else { theme::MUTED })
                 .small(),
             );
+            let (cnl_color, cnl_tip) = if let Some(err) = &self.cnl_error {
+                (theme::RED, format!("{}: {err}", tr(lang, "dialog.cnl.error")))
+            } else if self.config.cnl_enabled && self.cnl_server.is_some() {
+                (theme::GREEN, format!("{} 127.0.0.1:{}", tr(lang, "cnl.listening"), self.config.cnl_port))
+            } else {
+                (theme::MUTED, tr(lang, "cnl.disabled").to_string())
+            };
+            ui.label(RichText::new(format!("· {}", tr(lang, "cnl.badge"))).color(cnl_color).small())
+                .on_hover_text(cnl_tip);
             if self.state.loading && self.state.connection == ConnectionStatus::Connected {
                 ui.label(
                     RichText::new(format!("· {} {}", icon::CIRCLE_NOTCH, tr(lang, "badge.updating")))
@@ -1917,6 +2059,8 @@ impl App {
         let mut switch_to_grabber = false;
         let mut save_skip_confirm = false;
         let mut clear_selection = false;
+        let mut save_cnl_default: Option<String> = None;
+        let mut cnl_settings_save: Option<(bool, u16, Option<String>)> = None;
 
         match &mut dialog {
             Dialog::AddLinks(form) => {
@@ -2372,12 +2516,170 @@ impl App {
                         });
                     });
             }
+            Dialog::CnlChoose { package, remember } => {
+                let devices = self.state.devices.clone();
+                let active_id = self.state.device_id.clone();
+                egui::Window::new(tr(lang, "dialog.cnl.choose.title"))
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+                    .default_width(440.0)
+                    .show(ctx, |ui| {
+                        ui.label(tr(lang, "dialog.cnl.choose.message"));
+                        ui.add_space(4.0);
+                        if let Some(package_name) = &package.package {
+                            ui.label(
+                                RichText::new(format!("{}: {package_name}", tr(lang, "dialog.cnl.choose.package")))
+                                    .strong(),
+                            );
+                        }
+                        ui.label(
+                            RichText::new(format!("{}: {}", tr(lang, "dialog.cnl.choose.links"), package.urls.len()))
+                                .color(theme::MUTED),
+                        );
+                        ui.add_space(6.0);
+                        ui.checkbox(remember, tr(lang, "dialog.cnl.choose.remember"));
+                        ui.separator();
+                        for device in &devices {
+                            if ui.button(format!("{}  {}", icon::MONITOR, device.name)).clicked() {
+                                command = Some(Command::AddLinksToDevice {
+                                    device_id: device.id.clone(),
+                                    req: add_links_from_cnl(package),
+                                });
+                                if *remember {
+                                    save_cnl_default = Some(device.id.clone());
+                                }
+                                if active_id.as_deref() == Some(device.id.as_str()) {
+                                    switch_to_grabber = true;
+                                }
+                                keep = false;
+                            }
+                        }
+                        ui.separator();
+                        if ui.button(tr(lang, "dialog.cnl.choose.cancel")).clicked() {
+                            keep = false;
+                        }
+                    });
+            }
+            Dialog::CnlSettings { enabled, port, default_device, error } => {
+                let devices = self.state.devices.clone();
+                let status = if let Some(err) = &self.cnl_error {
+                    (theme::RED, format!("{}: {err}", tr(lang, "dialog.cnl.error")))
+                } else if self.cnl_server.is_some() && self.config.cnl_enabled {
+                    (theme::GREEN, format!("{} 127.0.0.1:{}", tr(lang, "dialog.cnl.running"), self.config.cnl_port))
+                } else {
+                    (theme::MUTED, tr(lang, "dialog.cnl.stopped").to_string())
+                };
+                egui::Window::new(tr(lang, "dialog.cnl.settings.title"))
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+                    .default_width(520.0)
+                    .show(ctx, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(tr(lang, "dialog.cnl.status")).color(theme::MUTED));
+                            ui.label(RichText::new(status.1.clone()).color(status.0).strong());
+                        });
+                        ui.add_space(4.0);
+                        ui.checkbox(enabled, tr(lang, "dialog.cnl.enable"));
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label(tr(lang, "dialog.cnl.port"));
+                            let edit = ui.add(
+                                egui::TextEdit::singleline(port)
+                                    .desired_width(90.0)
+                                    .hint_text(tr(lang, "dialog.cnl.port_hint")),
+                            );
+                            if edit.changed() && error.is_some() {
+                                *error = None;
+                            }
+                        });
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.label(tr(lang, "dialog.cnl.default"));
+                            let selected = default_device
+                                .as_deref()
+                                .and_then(|id| devices.iter().find(|d| d.id == id || d.name.eq_ignore_ascii_case(id)))
+                                .map(|d| d.name.clone())
+                                .unwrap_or_else(|| tr(lang, "dialog.cnl.auto").to_string());
+                            egui::ComboBox::from_id_salt("cnl_default_device")
+                                .selected_text(selected)
+                                .width(260.0)
+                                .show_ui(ui, |ui| {
+                                    if ui
+                                        .selectable_label(default_device.is_none(), tr(lang, "dialog.cnl.auto"))
+                                        .clicked()
+                                    {
+                                        *default_device = None;
+                                        ui.close();
+                                    }
+                                    for device in &devices {
+                                        let selected = default_device.as_deref() == Some(device.id.as_str());
+                                        if ui
+                                            .selectable_label(selected, format!("{} {}", icon::MONITOR, device.name))
+                                            .clicked()
+                                        {
+                                            *default_device = Some(device.id.clone());
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                        });
+                        ui.add_space(4.0);
+                        ui.label(RichText::new(tr(lang, "dialog.cnl.note")).color(theme::MUTED).small());
+                        if let Some(err) = error {
+                            ui.colored_label(theme::RED, err);
+                        }
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            if ui.button(tr(lang, "dialog.rename.cancel")).clicked() {
+                                keep = false;
+                            }
+                            if ui.button(tr(lang, "dialog.rename.save")).clicked() {
+                                match port.trim().parse::<u16>() {
+                                    Ok(value) if value >= 1024 => {
+                                        cnl_settings_save = Some((*enabled, value, default_device.clone()));
+                                        keep = false;
+                                    }
+                                    _ => *error = Some(tr(lang, "dialog.cnl.port_invalid").to_string()),
+                                }
+                            }
+                            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                                keep = false;
+                            }
+                        });
+                    });
+            }
         }
 
         if save_skip_confirm {
             self.config.confirm_delete = false;
             if let Err(e) = self.config.save() {
                 eprintln!("myjdowngui-rust: could not save config: {e}");
+            }
+        }
+        if let Some(device_id) = save_cnl_default {
+            self.config.cnl_default_device = Some(device_id);
+            if let Err(e) = self.config.save() {
+                eprintln!("myjdowngui-rust: could not save config: {e}");
+            }
+        }
+        if let Some((enabled, port, default_device)) = cnl_settings_save {
+            self.config.cnl_enabled = enabled;
+            self.config.cnl_port = port;
+            self.config.cnl_default_device = default_device;
+            if let Err(e) = self.config.save() {
+                eprintln!("myjdowngui-rust: could not save config: {e}");
+            }
+            self.restart_cnl(ctx);
+            if let Some(err) = self.cnl_error.clone() {
+                self.dialog = Some(Dialog::CnlSettings {
+                    enabled: self.config.cnl_enabled,
+                    port: self.config.cnl_port.to_string(),
+                    default_device: self.config.cnl_default_device.clone(),
+                    error: Some(format!("{}: {err}", tr(lang, "dialog.cnl.error"))),
+                });
+                keep = false;
             }
         }
         if clear_selection {
@@ -2455,6 +2757,24 @@ fn route_indicator(lang: Lang, direct: Option<&str>) -> (&'static str, Color32, 
     }
 }
 
+fn focus_app(ctx: &egui::Context) {
+    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
+}
+
+fn add_links_from_cnl(package: &CnlPackage) -> AddLinks {
+    AddLinks {
+        links: package.urls.join("\n"),
+        package_name: package.package.clone().unwrap_or_default(),
+        destination: String::new(),
+        extract_password: package.passwords.first().cloned().unwrap_or_default(),
+        download_password: String::new(),
+        priority: "DEFAULT".to_string(),
+        autostart: false,
+    }
+}
+
 pub(crate) fn friendly_error(lang: Lang, text: &str) -> String {
     let upper = text.to_ascii_uppercase();
     if upper.contains("EMAIL_INVALID") {
@@ -2494,6 +2814,7 @@ impl eframe::App for App {
         self.drain_states();
         let ctx = ui.ctx().clone();
         crate::scroll::apply(&ctx, &mut self.scroll_accel);
+        self.poll_cnl(&ctx);
         if self.dialog.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.selection.clear();
             self.anchor = None;

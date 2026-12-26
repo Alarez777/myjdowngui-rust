@@ -93,6 +93,11 @@ pub enum Command {
     },
     ClearGrabber,
     AddLinks(AddLinks),
+    /// Add links to a specific device without switching the active one.
+    AddLinksToDevice {
+        device_id: String,
+        req: AddLinks,
+    },
     SkipCaptcha {
         id: i64,
     },
@@ -451,6 +456,7 @@ impl Worker {
             Command::ShowDownloadUrls { .. }
             | Command::ShowPackageArchiveSettings { .. }
             | Command::ShowFolderOptions => self.query(command),
+            Command::AddLinksToDevice { device_id, req } => self.add_links_to_device(device_id, req),
             other => self.action(other),
         }
     }
@@ -1006,6 +1012,70 @@ impl Worker {
                     self.poll_again = true;
                 } else {
                     self.next_poll = Some(Instant::now());
+                }
+            }
+            Err(e) if is_auth_error(&e) => self.auth_lost(e.to_string()),
+            Err(e) => {
+                let text = e.to_string();
+                self.state.overlay.clear_optimistic();
+                self.state.status_detail = Some(text.clone());
+                self.state.notice = Some(Notice { text, error: true, at: Instant::now() });
+                self.publish();
+                if self.poll_in_flight {
+                    self.poll_again = true;
+                } else {
+                    self.next_poll = Some(Instant::now());
+                }
+            }
+        }
+    }
+
+    /// Add a Click'N'Load package to a specific device. The active device is
+    /// used directly; another device gets a short-lived session of its own so
+    /// the visible device and its direct route are left untouched.
+    fn add_links_to_device(&mut self, device_id: String, req: AddLinks) {
+        if self.api.is_none() || self.state.connection != ConnectionStatus::Connected {
+            self.set_notice("JDownloader is not connected", true);
+            self.publish();
+            return;
+        }
+        self.state.pending_actions = self.state.pending_actions.wrapping_add(1);
+        self.publish();
+
+        let active = self.device.as_ref().is_some_and(|device| device.id == device_id);
+        let result = if active {
+            self.api.as_mut().expect("checked above").add_links(&req)
+        } else if let Some((email, password)) = self.credentials.clone() {
+            let mut myjd = MyJd::new(&email, &password);
+            myjd.connect().and_then(|()| JdApi::new(myjd, device_id.clone()).add_links(&req))
+        } else {
+            Err(MyJdError::NotConnected)
+        };
+        self.state.pending_actions = self.state.pending_actions.saturating_sub(1);
+
+        match result {
+            Ok(()) => {
+                let name = self
+                    .state
+                    .devices
+                    .iter()
+                    .find(|device| device.id == device_id)
+                    .map(|device| device.name.clone())
+                    .unwrap_or(device_id);
+                let count = req.links.split_whitespace().count();
+                self.state.notice = Some(Notice {
+                    text: format!("Click'N'Load: {count} link(s) added to {name}"),
+                    error: false,
+                    at: Instant::now(),
+                });
+                self.status_dirty = true;
+                self.publish();
+                if active {
+                    if self.poll_in_flight {
+                        self.poll_again = true;
+                    } else {
+                        self.next_poll = Some(Instant::now());
+                    }
                 }
             }
             Err(e) if is_auth_error(&e) => self.auth_lost(e.to_string()),

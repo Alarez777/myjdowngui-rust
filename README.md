@@ -24,6 +24,7 @@ Native, performance-focused desktop client to control a **remote JDownloader 2**
 - Search, local column sorting (clicking the active sorted column again returns to server order), multiple selection (click, Ctrl+click, Shift+click) and a complete context menu.
 - **Selection bar always visible**: with no selection it offers select all or packages only; with a selection it shows the actions, move up/down buttons for the selection and clear selection (also with Esc). Rows do not select text on drag, so click and double-click (expand/collapse package) always work.
 - **Delete key**: pressing Delete asks for confirmation before removing the selection (with a “don't show again” option, remembered in `config.toml`); Enter confirms and Esc cancels.
+- **Click'N'Load without browser extension**: local listener on `127.0.0.1:9666` captures browser Click'N'Load packages and forwards them to the remote JDownloader; automatic with one instance, chooser with several, optional default instance and focus request.
 - Actions: start, stop, pause/resume, enable/disable, force download, reset, priority, rename, check online status, show/copy download URLs, download path and password, stop mark, resume, split by hoster, move to new package, archive settings (extract now, archive password list, extraction folder and post-extraction options), selective cleanup, and add and start downloads from LinkGrabber.
 - **Add links** dialog (package, remote folder, passwords, priority, auto-start).
 - **Package properties panel**: selecting a single package shows a JDownloader-style panel at the bottom with package name, save path (shows `/output/<jd:packagename>` when the subfolder-by-package rule is active, with recent folders and mount points under “Browse”), comment, priority, archive password and auto-extraction; changes are applied on Enter or when leaving the field. Labels are sized from the actual text width, so they fit at any zoom and in both languages. When the panel opens for a package near the bottom, the table scrolls just enough to keep it visible.
@@ -58,6 +59,18 @@ For best performance, avoid the My.JDownloader relay. The app automatically uses
 4. Restart JDownloader after changing these settings.
 
 The route indicator in the app header shows whether the direct connection is active (`Direct` green) or the relay fallback is in use (`Relay` amber).
+
+## Click'N'Load
+
+The app can receive Click'N'Load packages directly, without the My.JDownloader browser extension, while it is running and logged in:
+
+- It listens locally on `127.0.0.1:9666` and implements the detection and package endpoints (`/jdcheck.js`, `/crossdomain.xml`, `/flash/add`, `/flash/addcrypted2`, `/flashgot_add`).
+- With **one JDownloader instance** the package is added automatically.
+- With **several instances** a dialog asks which one to use; the choice can be remembered as the default.
+- The default instance and local port can be changed in the app menu **⋯ → Click'N'Load…**.
+- The app requests focus when a package is captured (Wayland compositors may ignore focus requests).
+- Disable other extensions or local CNL servers using the same port to avoid conflicts.
+- Encrypted CNL2 payloads are supported for the common `jk` key formats; unsupported obfuscated scripts report a clear error instead of executing arbitrary JavaScript.
 
 ## Architecture
 
@@ -137,7 +150,7 @@ AppImage compliance:
 
 ## Configuration and data
 
-The app creates its configuration automatically; normal use does not require editing files. Interface options (language, zoom, remembered credentials, delete confirmation, etc.) are available from the app, and direct connection settings are configured in JDownloader's Advanced Settings as described above.
+The app creates its configuration automatically; normal use does not require editing files. Interface options (language, zoom, remembered credentials, delete confirmation, Click'N'Load port/default instance, etc.) are available from the app, and direct connection settings are configured in JDownloader's Advanced Settings as described above.
 
 - `~/.config/myjdowngui-rust/config.toml` — app configuration, mode `0600`.
 - `~/.cache/myjdowngui-rust/devices/<id>.snap.zst` — last known snapshot per device, mode `0600`.
