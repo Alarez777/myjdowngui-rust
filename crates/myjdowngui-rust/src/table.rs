@@ -563,10 +563,6 @@ fn draw_name_cell(
                 ui.label(RichText::new(glyph).color(theme::state_color(st)));
                 let name = display_name(state, packages, row);
                 ui.add(egui::Label::new(RichText::new(name).strong().color(color)).truncate()).on_hover_text(name);
-                let count = pkg.child_count.unwrap_or(pkg.links.len() as i64);
-                if count > 0 {
-                    ui.label(RichText::new(format!("({count})")).color(theme::MUTED).small());
-                }
                 if expanded && !pkg.links_loaded {
                     ui.label(RichText::new(tr(lang, "table.loading_links")).color(theme::ACCENT).small());
                 }
@@ -604,9 +600,18 @@ fn draw_size_cell(ui: &mut Ui, packages: &[Package], row: &Row) {
         Some(i) => pkg.links[i].bytes_total,
         None => pkg.bytes_total,
     };
-    let text = match total {
+    let size = match total {
         Some(bytes) if bytes > 0 => human_size(bytes),
         _ => "—".into(),
+    };
+    // JDownloader shows the number of links in brackets at the left of the
+    // size column instead of next to the package name.
+    let text = match row.link {
+        None => {
+            let count = pkg.child_count.unwrap_or(pkg.links.len() as i64);
+            if count > 0 { format!("[{count}]  {size}") } else { size }
+        }
+        Some(_) => size,
     };
     ui.label(RichText::new(text).color(theme::MUTED));
 }

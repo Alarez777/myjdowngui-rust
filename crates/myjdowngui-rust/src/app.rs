@@ -1498,10 +1498,23 @@ impl App {
                 let archive_ready = form.archive_loaded && form.has_archive;
                 let archive_hint =
                     if archive_pending { tr(lang, "props.loading_archive") } else { tr(lang, "props.no_archive") };
+                // Measure the labels with the active font so the column always
+                // fits the whole text in either language and at any zoom.
+                let label_font = egui::TextStyle::Body.resolve(ui.style());
+                let label_width = [
+                    tr(lang, "props.name"),
+                    tr(lang, "props.save_to"),
+                    tr(lang, "props.comment"),
+                    tr(lang, "props.archive_password"),
+                ]
+                .into_iter()
+                .map(|text| ui.painter().layout_no_wrap(text.to_string(), label_font.clone(), theme::TEXT).size().x)
+                .fold(0.0_f32, f32::max)
+                    + 16.0;
 
                 egui::Grid::new("package_props_grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
                     ui.allocate_ui_with_layout(
-                        egui::vec2(165.0, ui.spacing().interact_size.y),
+                        egui::vec2(label_width, ui.spacing().interact_size.y),
                         Layout::right_to_left(Align::Center),
                         |ui| {
                             ui.label(RichText::new(tr(lang, "props.name")).color(theme::MUTED));
@@ -1534,7 +1547,7 @@ impl App {
                     ui.end_row();
 
                     ui.allocate_ui_with_layout(
-                        egui::vec2(165.0, ui.spacing().interact_size.y),
+                        egui::vec2(label_width, ui.spacing().interact_size.y),
                         Layout::right_to_left(Align::Center),
                         |ui| {
                             ui.label(RichText::new(tr(lang, "props.save_to")).color(theme::MUTED));
@@ -1628,7 +1641,7 @@ impl App {
                     ui.end_row();
 
                     ui.allocate_ui_with_layout(
-                        egui::vec2(165.0, ui.spacing().interact_size.y),
+                        egui::vec2(label_width, ui.spacing().interact_size.y),
                         Layout::right_to_left(Align::Center),
                         |ui| {
                             ui.label(RichText::new(tr(lang, "props.comment")).color(theme::MUTED));
@@ -1688,7 +1701,7 @@ impl App {
                     ui.end_row();
 
                     ui.allocate_ui_with_layout(
-                        egui::vec2(165.0, ui.spacing().interact_size.y),
+                        egui::vec2(label_width, ui.spacing().interact_size.y),
                         Layout::right_to_left(Align::Center),
                         |ui| {
                             ui.label(RichText::new(tr(lang, "props.archive_password")).color(theme::MUTED));

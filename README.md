@@ -1,79 +1,105 @@
 # myjdowngui-rust
 
-Cliente de escritorio nativo y rápido para controlar un **JDownloader 2 remoto** a través de **My.JDownloader**, escrito en Rust con `egui`/`eframe`. La interfaz está disponible en **español e inglés**.
+English | [Español](README.es.md)
 
-> Nombre deliberadamente poco comercial para no confundirse con un producto oficial de JDownloader. Proyecto personal, sin relación con JDownloader ni My.JDownloader.
+Native, **performance-focused** desktop client to control a **remote JDownloader 2** through **My.JDownloader**, written in Rust with `egui`/`eframe`. The interface is available in **Spanish and English**. Typical memory usage is around **150 MB of RAM**.
 
-## Estado actual (MVP)
+> The name is deliberately uncommercial so it is not confused with an official JDownloader product. Personal project, not affiliated with JDownloader or My.JDownloader.
 
-Lo que ya funciona:
+## Performance and direct connection
 
-- Inicio de sesión con la cuenta de My.JDownloader; la contraseña se guarda en el **llavero del sistema** (con alternativa en fichero `0600` si no hay llavero) y las credenciales se recuerdan si se marca la casilla.
-- **Selector de dispositivo** en el primer inicio de sesión (o si el recordado ya no existe); después se recuerda el último usado y se abre directamente. Se puede cambiar de máquina desde la cabecera.
-- **Conexión directa** al dispositivo (LAN/WAN, IPv6 preferida) con *fallback* transparente al relay de My.JDownloader. La ruta directa solo se usa si alguna dirección reportada por el JDownloader responde; si está en Docker y solo anuncia IPs internas, se usa el relay. La interfaz indica la ruta activa: `Directo · IP:puerto` en verde o `Relay (respaldo)` en ámbar.
-- **Descargas** y **LinkGrabber** con tabla virtualizada (`egui_extras`): paquetes expandibles, enlaces, tamaño, progreso, velocidad, ETA, estado derivado, servidor y fecha.
-- **Carga progresiva y enlaces bajo demanda**: primero llegan estado/velocidad, luego los paquetes y por último los enlaces de los paquetes que expandes. Un JDownloader remoto con miles de enlaces (o lento por relay) sigue siendo usable y no bloquea el resto de la interfaz.
-- **Cambio de máquina inmediato**: los sondeos corren en tareas de fondo con una generación por dispositivo; al cambiar de JDownloader se descartan los resultados de la máquina anterior y se empieza a cargar la nueva al instante, sin esperar a que termine la anterior.
-- Búsqueda, ordenación local por columnas (clic en la columna activa vuelve al orden del servidor), selección múltiple (clic, Ctrl+clic, Mayús+clic) y menú contextual completo. La barra de selección está siempre visible: sin selección ofrece seleccionar todo o solo paquetes; al seleccionar muestra las acciones, botones para subir/bajar lo seleccionado y quitar selección (también con Esc). Las filas no seleccionan texto al arrastrar para que clic y doble clic (expandir/contraer paquete) funcionen siempre.
-- Acciones: iniciar, detener, pausar/reanudar, habilitar/deshabilitar, forzar descarga, reiniciar, prioridad, renombrar, comprobar estado en línea, ver/copiar URLs de descarga, carpeta y contraseña de descarga, marca de parada, reanudar, separar por servidor, mover a nuevo paquete, ajustes de archivo (extraer ahora, contraseña, carpeta de extracción y opciones tras extraer), limpieza selectiva y mover del LinkGrabber a Descargas.
-- Diálogo para **añadir enlaces** (paquete, carpeta remota, contraseñas, prioridad, inicio automático).
-- Sincronización con **canal de eventos** de larga duración + sondeo adaptativo (1 s descargando, 30 s en reposo con eventos vivos) y reintentos con *backoff*. Los errores de una parte (p. ej. la lista de LinkGrabber) se muestran como aviso y no tiran el resto de datos.
-- **Caché local** por dispositivo: el último snapshot se muestra al instante al arrancar o cambiar de dispositivo, mientras se refresca en segundo plano.
-- **Acciones optimistas**: la UI confirma el clic al instante y reconcilia con el siguiente snapshot.
-- Interpolación local de progreso entre snapshots para que las barras avancen de forma continua.
-- Tema oscuro y textos en español/inglés (locale del sistema, cambio en caliente).
-- **Tamaño de interfaz ajustable** (75%–200%, por defecto 100%) desde el menú, la pantalla de login y el selector de dispositivo; se guarda en `config.toml`. La cabecera y las tablas se adaptan (modo compacto y desplazamiento horizontal) a partir de 125–150%.
-- **Scroll con aceleración**: en Wayland/libinput el trackpad ya llega acelerado, y la app añade una ganancia base de 1,6× para sus deltas `Point` y hasta 4,0× cuando el gesto es rápido y continuo. La rueda (`Line`) usa 56 puntos por muesca y acelera hasta 3,2× en secuencias rápidas; los gestos lentos quedan precisos. Ctrl/Cmd+rueda (zoom) no se toca. Diagnóstico opcional: `MYJD_SCROLL_TRACE=1`.
-- **Propiedades del paquete**: al seleccionar un único paquete aparece un panel inferior estilo JDownloader con nombre, ruta de guardado (muestra `/output/<jd:packagename>` cuando la regla de subcarpeta por paquete está activa, con carpetas recientes y puntos de montaje en «Explorar»), comentario, prioridad, contraseña del archivo y auto extracción; los cambios se aplican al pulsar Enter o al salir del campo.
-- **Ventana recordada**: tamaño, posición y estado maximizado se restauran al reabrir (persistencia de `eframe` en `~/.local/share/io.github.alarez.myjdownguirust/app.ron`).
+The app is designed to stay responsive even with large download lists and slow or high-latency links:
 
-Pendiente / siguiente iteración:
+- Virtualized table: only visible rows are drawn.
+- Progressive loading and lazy link loading: package summaries arrive first; links are fetched only for expanded packages.
+- Network calls never block the UI: snapshots run in background tasks and actions are applied optimistically.
+- Long-lived events channel plus adaptive polling and per-device snapshot cache.
+- Low memory footprint (around 150 MB of RAM in normal use).
 
-- UI para **captchas** (`/captcha/get` + `/captcha/solve`), cola de extracción y diálogos de JDownloader.
-- Paneles de cuentas y ajustes; editor de configuración avanzada con búsqueda.
-- Reordenar arrastrando, elegir columnas y recordar anchos/expansión.
-- Notificaciones de escritorio, bandeja del sistema y vigilancia del portapapeles.
-- Elegir variantes (calidades de vídeo), contenedores `.dlc`, `crawljob` y carpeta vigilada.
-- Eliminar también los ficheros del disco remoto: por seguridad, de momento **solo se quita de la lista**.
-- Firma/actualización automática del AppImage y builds probadas de Windows/macOS.
+For the best possible performance, **avoid the My.JDownloader relay** and use a **direct connection** to JDownloader whenever possible. The app tries direct addresses first and automatically falls back to the relay if none responds; the header/status bar shows the active route (`Direct · IP:port` in green or `Relay (fallback)` in amber).
 
-## Arquitectura
+If JDownloader is not directly reachable from your LAN, prefer a **VPN** (WireGuard, Tailscale, ZeroTier, etc.) between the client and the JDownloader machine instead of exposing JDownloader to the Internet:
 
-```text
-myjd/               Protocolo My.JDownloader: firma HMAC, AES-128-CBC, sesión/regain,
-                    conexión directa, eventos, errores.
-jd-core/            Bindings a la API de JDownloader, modelo, estados derivados, caché
-                    de snapshots, overlay optimista y runtime concurrente (sin GUI).
-myjdowngui-rust/    App eframe/egui, i18n, tema, tabla virtualizada y diálogos.
+- **JDownloader in a container**: configure the reachable IP/port in JDownloader's My.JDownloader direct-connection settings (or in the app's `[direct_addresses]`), because JDownloader may advertise only the container's internal IP.
+- **VPN scenario**: connect both machines through the VPN and allow direct connections from WAN / external addresses in JDownloader's My.JDownloader settings, so it advertises an address reachable through the VPN. Specify the VPN IP there as well if JDownloader runs in a container.
+- **No port forwarding is needed** for this scenario: traffic goes through the VPN tunnel to JDownloader's API port (3129 by default); do not open ports on your router.
+- Extra direct addresses can also be set in the app's `config.toml`:
+
+```toml
+[direct_addresses]
+"my-jdownloader" = ["http://192.168.1.30:3129"]
 ```
 
-- La UI **nunca bloquea** en red: envía `Command` por canal al worker de `jd-core`, que publica `Arc<CoreState>` inmutables. Los sondeos se ejecutan en tareas de fondo con una generación por dispositivo y un clon del cliente (sesión, `rid` y ruta directa compartidos); un hilo aparte mantiene el canal de eventos con su propia sesión.
-- Los paquetes se piden sin sus enlaces; al expandir un paquete se piden sus enlaces con `packageUUIDs` y se refrescan en los sondeos siguientes. La caché guarda tanto resúmenes como los enlaces ya cargados.
-- `jd-core` funciona sin GUI; los tests de integración y cualquier futuro CLI lo usan directamente.
-- El estado del dispositivo se normaliza en `Package`/`Link`; el estado visible (`Descargando`, `En cola`, `Offline`, `Extrayendo`…) se deriva de flags, cola de extracción y controlador, no de las frases localizadas que envía JDownloader.
+## Current status
 
-La capa de protocolo (`crates/myjd/src/lib.rs`) y los bindings de API (`crates/jd-core/src/api.rs`) están adaptados de [jdtui](https://github.com/rylos/jdtui) (MIT, Copyright © 2026 RyLoS); véase [`THIRD_PARTY.md`](THIRD_PARTY.md).
+What already works:
 
-## Desarrollo
+- Login with a My.JDownloader account; the password is stored in the **system keyring** (with a `0600` file fallback if no keyring is available) and credentials can be remembered.
+- **Device chooser** on first login (or if the remembered device no longer exists); afterwards the last used device is remembered and opened directly. Devices can be switched from the header.
+- **Direct connection** to the device (LAN/WAN, IPv6 preferred) with transparent fallback to the My.JDownloader relay. A direct route is used only if an address reported by JDownloader (or configured as extra) responds; if JDownloader only announces internal container addresses, configure a reachable address or use the relay.
+- **Downloads** and **LinkGrabber** with a virtualized table (`egui_extras`): expandable packages, links, size, progress, speed, ETA, derived state, host and date. The number of links is shown in brackets at the left of the size column, like JDownloader.
+- **Progressive loading and links on demand**: controller state/speed arrive first, then packages, and finally the links of expanded packages. A remote JDownloader with thousands of links (or slow over relay) remains usable and does not block the rest of the UI.
+- **Instant device switching**: polling runs in background tasks with one generation per device; switching JDownloader discards results from the previous machine and starts loading the new one immediately.
+- Search, local column sorting (clicking the active sorted column again returns to server order), multiple selection (click, Ctrl+click, Shift+click) and a complete context menu. The selection bar is always visible: with no selection it offers select all or packages only; with a selection it shows the actions, move up/down buttons for the selection and clear selection (also with Esc). Rows do not select text on drag, so click and double-click (expand/collapse package) always work.
+- Actions: start, stop, pause/resume, enable/disable, force download, reset, priority, rename, check online status, show/copy download URLs, download path and password, stop mark, resume, split by hoster, move to new package, archive settings (extract now, archive password list, extraction folder and post-extraction options), selective cleanup, and move from LinkGrabber to Downloads.
+- **Add links** dialog (package, remote folder, passwords, priority, auto-start).
+- **Package properties panel**: selecting a single package shows a JDownloader-style panel at the bottom with package name, save path (shows `/output/<jd:packagename>` when the subfolder-by-package rule is active, with recent folders and mount points under “Browse”), comment, priority, archive password and auto-extraction; changes are applied on Enter or when leaving the field. Labels are sized from the actual text width, so they fit at any zoom and in both languages.
+- Synchronization with a long-lived **events channel** plus adaptive polling (1 s while downloading, 30 s idle with live events) and backoff retries. Per-part errors (e.g. the LinkGrabber list) are shown as a warning and do not discard the rest of the data.
+- **Local cache** per device: the last snapshot is shown immediately on startup or device switch while it refreshes in the background.
+- **Optimistic actions**: the UI confirms clicks immediately and reconciles with the next snapshot.
+- Local progress interpolation between snapshots so bars advance smoothly.
+- Dark theme and texts in Spanish/English (system locale, live language switch).
+- **Adjustable interface size** (75%–200%, default 100%) from the menu, login screen and device chooser; saved in `config.toml`. Header and tables adapt (compact mode and horizontal scrolling) from 125–150%.
+- **Accelerated scrolling**: on Wayland/libinput the trackpad already arrives accelerated, and the app adds a 1.6× base gain for its `Point` deltas and up to 4.0× when the gesture is fast and continuous. The wheel (`Line`) uses 56 points per notch and accelerates up to 3.2× on rapid sequences; slow gestures stay precise. Ctrl/Cmd+wheel (zoom) is left untouched. Optional diagnostics: `MYJD_SCROLL_TRACE=1`.
+- **Remembered window**: size, position and maximized state are restored on reopen (`eframe` persistence in `~/.local/share/io.github.alarez.myjdownguirust/app.ron`).
 
-Requisitos: Rust estable con edición 2024 y las dependencias de compilación habituales de `winit`/`wgpu` en Linux.
+Pending / next iteration:
+
+- UI for **captchas** (`/captcha/get` + `/captcha/solve`), extraction queue and JDownloader dialogs.
+- Account and settings panels; advanced configuration editor with search.
+- Drag reordering, column chooser and remembering column widths/expansion.
+- Desktop notifications, system tray and clipboard monitoring.
+- Choosing variants (video qualities), `.dlc` containers, `crawljob` and watched folder.
+- Deleting remote files from disk: for safety, currently entries are only removed from the list.
+- AppImage signing/auto-update and tested Windows/macOS builds.
+
+## Architecture
+
+```text
+myjd/               My.JDownloader protocol: HMAC signing, AES-128-CBC, session/regain,
+                    direct connection, events, errors.
+jd-core/            JDownloader API bindings, model, derived states, snapshot cache,
+                    optimistic overlay and concurrent runtime (no GUI).
+myjdowngui-rust/    eframe/egui app, i18n, theme, virtualized table and dialogs.
+```
+
+- The UI **never blocks** on network: it sends `Command` over a channel to the `jd-core` worker, which publishes immutable `Arc<CoreState>` values. Polls run in background tasks with one generation per device and a clone of the API client (shared session, `rid` and direct route); a separate thread maintains the events channel with its own session.
+- Packages are requested without their links; expanding a package requests its links with `packageUUIDs`, which are then refreshed in subsequent polls. The cache stores both summaries and already loaded links.
+- `jd-core` works without a GUI; integration tests and any future CLI can use it directly.
+- Device state is normalized into `Package`/`Link`; the visible state (`Downloading`, `Queued`, `Offline`, `Extracting`…) is derived from flags, extraction queue and controller rather than from the localized sentences JDownloader sends.
+
+The protocol layer (`crates/myjd/src/lib.rs`) and API bindings (`crates/jd-core/src/api.rs`) are adapted from [jdtui](https://github.com/rylos/jdtui) (MIT, Copyright © 2026 RyLoS); see [`THIRD_PARTY.md`](THIRD_PARTY.md).
+
+## Development
+
+Requirements: stable Rust with edition 2024 and the usual `winit`/`wgpu` build dependencies on Linux.
 
 ```bash
-cargo run -p myjdowngui-rust          # abre la app
-cargo test --workspace                # tests unitarios
+cargo run -p myjdowngui-rust          # open the app
+cargo test --workspace                # unit tests
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 ```
 
-### Tests contra un JDownloader real
+### Tests against a real JDownloader
 
-Los tests marcados `#[ignore]` leen las credenciales de `MYJD_EMAIL`/`MYJD_PASSWORD` o del fichero `~/.config/myjdowngui-rust/test-credentials.toml` (o la ruta en `MYJD_TEST_CREDENTIALS`):
+`#[ignore]` tests read credentials from `MYJD_EMAIL`/`MYJD_PASSWORD` or from `~/.config/myjdowngui-rust/test-credentials.toml` (or the path in `MYJD_TEST_CREDENTIALS`):
 
 ```toml
-email = "tu-correo@ejemplo.com"
+email = "you@example.com"
 password = "…"
-# opcionales
-device = "nombre-o-id-del-dispositivo"
+# optional
+device = "device-name-or-id"
 direct = "http://192.168.1.30:3129"
 ```
 
@@ -81,18 +107,18 @@ direct = "http://192.168.1.30:3129"
 cargo test -p myjd -- --ignored --nocapture
 cargo test -p jd-core --test live -- --ignored --nocapture
 
-# Diagnóstico de un dispositivo: direcciones directas, pings y tiempos por endpoint
-MYJD_TEST_DEVICE=loma-minipc-ryzen cargo test -p jd-core --test live live_diagnose_device -- --ignored --nocapture
+# Device diagnostics: direct addresses, pings and per-endpoint timings
+MYJD_TEST_DEVICE=my-jdownloader cargo test -p jd-core --test live live_diagnose_device -- --ignored --nocapture
 
-# Cambio de máquina con prioridad (la primera debe ser lenta para que la prueba tenga sentido)
-MYJD_SWITCH_FROM=loma-minipc-ryzen MYJD_SWITCH_TO=casaCampo-7840hs \
+# Device switch priority (the first device should be slow for the test to be meaningful)
+MYJD_SWITCH_FROM=my-jdownloader MYJD_SWITCH_TO=my-other-jdownloader \
   cargo test -p jd-core --test live live_switch_takes_priority -- --ignored --nocapture
 
-# Pruebas de escritura (solo LinkGrabber, paquete temporal; nunca inicia descargas)
+# Write tests (LinkGrabber only, temporary package; never starts downloads)
 MYJD_LIVE_WRITE=1 cargo test -p jd-core --test live -- --ignored --nocapture
 ```
 
-Ningún test imprime la contraseña. Los tests de escritura crean un paquete `myjdowngui-rust-live-*` en el LinkGrabber y lo eliminan; si tu JDownloader filtra o elimina automáticamente los enlaces añadidos por API (reglas de *packagizer* o filtros), el test lo detecta y se omite en lugar de fallar.
+No test prints the password. Write tests create a temporary `myjdowngui-rust-live-*` package in LinkGrabber and remove it; if your JDownloader filters or automatically removes API-added links (packagizer rules or filters), the test detects it and is skipped instead of failing.
 
 ## AppImage
 
@@ -101,28 +127,28 @@ Ningún test imprime la contraseña. Los tests de escritura crean un paquete `my
 # -> dist/myjdowngui-rust-<version>-<arch>.AppImage
 ```
 
-El script compila **siempre** el binario release con `--locked` (saltarse la compilación cuando ya existe `target/release` reempaqueta un binario viejo), descarga `linuxdeploy` y `appimagetool` en `target/appimage-tools`, monta el AppDir y genera el AppImage. En CI se construye sobre Ubuntu 22.04 para conservar una glibc antigua compatible con más distribuciones; para publicar builds locales destinados a otros equipos, constrúyelo en un contenedor con una glibc antigua. El backend gráfico es `wgpu` (Vulkan/GL); en máquinas sin GPU funciona con `llvmpipe` (más lento).
+The script **always** builds the release binary with `--locked` (skipping compilation when `target/release` already exists would repackage a stale binary), downloads `linuxdeploy` and `appimagetool` into `target/appimage-tools`, assembles the AppDir and generates the AppImage. CI builds on Ubuntu 22.04 to keep an older, more widely compatible glibc; for local builds intended for other machines, build in a container with an older glibc. The graphics backend is `wgpu` (Vulkan/GL); on machines without a GPU it falls back to `llvmpipe` (slower).
 
-Integración de escritorio: el `app_id` de la ventana (Wayland/HW) y `StartupWMClass` usan el mismo ID `io.github.alarez.myjdownguirust` que el `.desktop`, para que GNOME/docks asocien el icono con la ventana. Debe existir una sola entrada `.desktop`; las herramientas externas de integración de AppImage generan nombres versionados que rompen esa asociación.
+Desktop integration: the window `app_id` (Wayland/HW) and `StartupWMClass` use the same ID `io.github.alarez.myjdownguirust` as the `.desktop` file, so GNOME/docks associate the icon with the window. There must be only one `.desktop` entry; external AppImage integration tools create versioned names that break that association.
 
-Cumplimiento AppImage:
+AppImage compliance:
 
-- ID `io.github.alarez.myjdownguirust` para `.desktop`, icono y metadatos AppStream.
-- `AppRun` como script ejecutable, `.DirIcon`, icono raíz PNG 512×512 e iconos hicolor en 16/32/64/128/256/512 más SVG escalable.
-- `usr/share/metainfo/io.github.alarez.myjdownguirust.metainfo.xml` validado con `appstreamcli validate --no-net`; `appimagetool` se ejecuta **sin** `--no-appstream`.
-- `LICENSE` y `THIRD_PARTY.md` incluidos en `usr/share/doc/myjdowngui-rust/`.
-- El script valida el `.desktop` con `desktop-file-validate` y el metainfo con `appstreamcli` antes de empaquetar (requiere los paquetes `desktop-file-utils` y `appstream`).
+- ID `io.github.alarez.myjdownguirust` for `.desktop`, icon and AppStream metadata.
+- Executable `AppRun` script, `.DirIcon`, 512×512 root PNG and hicolor icons at 16/32/64/128/256/512 plus a scalable SVG.
+- `usr/share/metainfo/io.github.alarez.myjdownguirust.metainfo.xml` validated with `appstreamcli validate --no-net`; `appimagetool` runs **without** `--no-appstream`.
+- `LICENSE` and `THIRD_PARTY.md` included in `usr/share/doc/myjdowngui-rust/`.
+- The script validates the `.desktop` file with `desktop-file-validate` and the metainfo with `appstreamcli` before packaging (requires `desktop-file-utils` and `appstream` packages).
 
-## Configuración y datos
+## Configuration and data
 
-- `~/.config/myjdowngui-rust/config.toml` — email, dispositivo, idioma, zoom (`zoom_percent`), conexión directa, eventos y direcciones directas extra (`[direct_addresses]`). Permisos `0600`.
-- `~/.cache/myjdowngui-rust/devices/<id>.snap.zst` — último snapshot conocido por dispositivo (MessagePack + zstd), permisos `0600`.
-- Contraseña: llavero del sistema (Secret Service en Linux vía `keyring` con backend `async-secret-service`, servicio `myjdowngui-rust`); solo si falla se guarda en el `config.toml` como alternativa. El backend debe estar activado explícitamente: sin features, `keyring` usa un almacén en memoria que pierde la contraseña al cerrar.
+- `~/.config/myjdowngui-rust/config.toml` — email, device, language, zoom (`zoom_percent`), direct connection, events and extra direct addresses (`[direct_addresses]`). Mode `0600`.
+- `~/.cache/myjdowngui-rust/devices/<id>.snap.zst` — last known snapshot per device (MessagePack + zstd), mode `0600`.
+- Password: system keyring (Secret Service on Linux via `keyring` with `async-secret-service` backend, service `myjdowngui-rust`); only if that fails it is stored in `config.toml` as a fallback. The backend must be explicitly enabled: without features, `keyring` uses an in-memory store that loses the password on exit.
 
-## Skills de Rust
+## Rust skills
 
-El proyecto incluye localmente las skills de [BeautifulRust](https://github.com/morganlinton/BeautifulRust) en `.opencode/skills/` (`rust-best-practices`, `rust-review`, `rust-port`), instaladas solo para este proyecto. El informe de la revisión de los cambios está en [`docs/rust-review.md`](docs/rust-review.md).
+The project includes the [BeautifulRust](https://github.com/morganlinton/BeautifulRust) skills locally in `.opencode/skills/` (`rust-best-practices`, `rust-review`, `rust-port`), installed for this project only. The review report is in [`docs/rust-review.md`](docs/rust-review.md).
 
-## Licencia
+## License
 
-MIT. Véase [`LICENSE`](LICENSE) y [`THIRD_PARTY.md`](THIRD_PARTY.md).
+MIT. See [`LICENSE`](LICENSE) and [`THIRD_PARTY.md`](THIRD_PARTY.md).
