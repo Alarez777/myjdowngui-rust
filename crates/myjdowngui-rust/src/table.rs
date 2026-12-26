@@ -660,18 +660,50 @@ fn draw_eta_cell(ui: &mut Ui, state: &CoreState, packages: &[Package], row: &Row
 fn draw_status_cell(ui: &mut Ui, lang: Lang, state: &CoreState, packages: &[Package], row: &Row) {
     let pkg = &packages[row.package];
     let st = row_effective_state(state, packages, row);
-    let color = theme::state_color(st);
-    let text = tr(lang, st.key());
     let raw = match row.link {
         Some(i) => pkg.links[i].status.clone(),
         None => pkg.status.clone(),
+    }
+    .filter(|s| !s.trim().is_empty());
+    // JDownloader reports waiting reasons (Cloudflare block, retry, captcha…)
+    // only in the free-form `status` sentence. For rows that are not actually
+    // downloading/finished, show that sentence instead of a generic "Queued".
+    let (text, color) = match informative_status(st, raw.as_deref()) {
+        Some(raw) => (raw, status_message_color(raw)),
+        None => (tr(lang, st.key()), theme::state_color(st)),
     };
     let label = egui::Label::new(RichText::new(text).color(color).strong()).truncate().sense(Sense::hover());
-    if let Some(raw) = raw.filter(|s| !s.trim().is_empty()) {
+    if let Some(raw) = raw {
         ui.add(label).on_hover_text(raw);
     } else {
         ui.add(label);
     }
+}
+
+fn informative_status(state: RowState, raw: Option<&str>) -> Option<&str> {
+    matches!(state, RowState::Queued | RowState::Waiting | RowState::Disabled | RowState::Skipped | RowState::Offline)
+        .then_some(raw)
+        .flatten()
+}
+
+fn status_message_color(raw: &str) -> egui::Color32 {
+    let lower = raw.to_lowercase();
+    const ERROR_WORDS: &[&str] = &[
+        "error",
+        "blocked",
+        "block",
+        "cloudflare",
+        "failed",
+        "fail",
+        "offline",
+        "unavailable",
+        "captcha",
+        "bloque",
+        "fallo",
+        "no disponible",
+        "desconectado",
+    ];
+    if ERROR_WORDS.iter().any(|word| lower.contains(word)) { theme::RED } else { theme::YELLOW }
 }
 
 fn draw_added_cell(ui: &mut Ui, packages: &[Package], row: &Row) {
@@ -927,5 +959,25 @@ fn row_status_raw(packages: &[Package], row: &Row) -> String {
     match row.link {
         Some(i) => pkg.links[i].status.clone().unwrap_or_default(),
         None => pkg.status.clone().unwrap_or_default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waiting_rows_show_jdownloader_status_message() {
+        let blocked = "Blocked by Cloudflare Site-Protection";
+        assert_eq!(informative_status(RowState::Queued, Some(blocked)), Some(blocked));
+        assert_eq!(informative_status(RowState::Waiting, Some(blocked)), Some(blocked));
+        assert_eq!(informative_status(RowState::Finished, Some("Terminado")), None);
+        assert_eq!(informative_status(RowState::Queued, None), None);
+    }
+
+    #[test]
+    fn blocked_message_is_coloured_as_an_error() {
+        assert_eq!(status_message_color("Blocked by Cloudflare Site-Protection"), theme::RED);
+        assert_eq!(status_message_color("Esperando reintento"), theme::YELLOW);
     }
 }
