@@ -13,7 +13,7 @@ use jd_core::cnl::{CnlPackage, CnlServer};
 use jd_core::config::{Config, keyring_password};
 use jd_core::model::{Row, RowKey, RowKind, Sort, SortKey, Tab, collect_ids, plan_reorder, priorities};
 use jd_core::runtime::{Command, CoreHandle, LoginRequest};
-use jd_core::{ConnectionStatus, CoreState, QueryResult, SnapshotStore};
+use jd_core::{AddOrigin, ConnectionStatus, CoreState, QueryResult, SnapshotStore};
 use myjd::{is_valid_email, normalize_email};
 
 use crate::format::{human_speed, human_time, overall_progress};
@@ -53,7 +53,7 @@ const PACKAGE_NAME_PLACEHOLDER: &str = "<jd:packagename>";
 /// the folder ends in the package's own name (the usual "subfolder by
 /// package name" rule), while `queryPackages.saveTo` returns the resolved
 /// path. Reconstruct the placeholder for display.
-fn pretty_package_path(path: &str, package_name: &str, subfolder_by_package: bool) -> String {
+pub(crate) fn pretty_package_path(path: &str, package_name: &str, subfolder_by_package: bool) -> String {
     if !subfolder_by_package || package_name.is_empty() {
         return path.to_string();
     }
@@ -72,7 +72,7 @@ fn pretty_package_path(path: &str, package_name: &str, subfolder_by_package: boo
 
 /// Resolve the placeholder before sending a folder to the device, since the
 /// API expects the effective path.
-fn resolve_package_path(path: &str, package_name: &str) -> String {
+pub(crate) fn resolve_package_path(path: &str, package_name: &str) -> String {
     path.replace(PACKAGE_NAME_PLACEHOLDER, package_name)
 }
 
@@ -284,6 +284,11 @@ pub struct App {
     cnl_rx: Option<Receiver<CnlPackage>>,
     cnl_error: Option<String>,
     cnl_queue: VecDeque<CnlPackage>,
+    clipboard: Option<arboard::Clipboard>,
+    clipboard_armed: bool,
+    clipboard_last: Option<String>,
+    clipboard_next_poll: Option<Instant>,
+    clipboard_error: Option<String>,
 }
 
 impl App {
@@ -350,6 +355,11 @@ impl App {
             cnl_rx: None,
             cnl_error: None,
             cnl_queue: VecDeque::new(),
+            clipboard: None,
+            clipboard_armed: false,
+            clipboard_last: None,
+            clipboard_next_poll: None,
+            clipboard_error: None,
         };
         app.restart_cnl(&ctx);
         if auto_login {
@@ -374,6 +384,82 @@ impl App {
             }
             Err(e) => self.cnl_error = Some(e),
         }
+    }
+
+    fn set_clipboard_capture(&mut self, enabled: bool, ctx: &egui::Context) {
+        self.config.clipboard_capture = enabled;
+        self.clipboard_armed = false;
+        self.clipboard_last = None;
+        self.clipboard_error = None;
+        self.clipboard_next_poll = Some(Instant::now());
+        if enabled {
+            if self.clipboard.is_none() {
+                match arboard::Clipboard::new() {
+                    Ok(clipboard) => self.clipboard = Some(clipboard),
+                    Err(e) => self.clipboard_error = Some(e.to_string()),
+                }
+            }
+        } else {
+            self.clipboard = None;
+        }
+        if let Err(e) = self.config.save() {
+            eprintln!("myjdowngui-rust: could not save config: {e}");
+        }
+        ctx.request_repaint();
+    }
+
+    fn poll_clipboard(&mut self) {
+        if !self.config.clipboard_capture {
+            return;
+        }
+        let now = Instant::now();
+        if self.clipboard_next_poll.is_some_and(|next| now < next) {
+            return;
+        }
+        self.clipboard_next_poll = Some(now + Duration::from_millis(350));
+        if self.clipboard.is_none() {
+            match arboard::Clipboard::new() {
+                Ok(clipboard) => self.clipboard = Some(clipboard),
+                Err(e) => {
+                    self.clipboard_error = Some(e.to_string());
+                    return;
+                }
+            }
+        }
+        let text = match self.clipboard.as_mut().and_then(|clipboard| clipboard.get_text().ok()) {
+            Some(text) => text,
+            None => return,
+        };
+        if !self.clipboard_armed {
+            self.clipboard_last = Some(text);
+            self.clipboard_armed = true;
+            return;
+        }
+        if self.clipboard_last.as_deref() == Some(text.as_str()) {
+            return;
+        }
+        self.clipboard_last = Some(text.clone());
+        if self.state.connection != ConnectionStatus::Connected {
+            return;
+        }
+        let Some(device_id) = self.state.device_id.clone() else { return };
+        let urls = extract_clipboard_links(&text);
+        if urls.is_empty() {
+            return;
+        }
+        self.core.send(Command::AddLinksToDevice {
+            device_id,
+            req: AddLinks {
+                links: urls.join("\n"),
+                package_name: String::new(),
+                destination: String::new(),
+                extract_password: String::new(),
+                download_password: String::new(),
+                priority: "DEFAULT".to_string(),
+                autostart: false,
+            },
+            origin: AddOrigin::Clipboard,
+        });
     }
 
     fn poll_cnl(&mut self, ctx: &egui::Context) {
@@ -425,8 +511,11 @@ impl App {
                 Some(device) => {
                     self.cnl_queue.pop_front();
                     let active = self.state.device_id.as_deref() == Some(device.id.as_str());
-                    self.core
-                        .send(Command::AddLinksToDevice { device_id: device.id, req: add_links_from_cnl(&package) });
+                    self.core.send(Command::AddLinksToDevice {
+                        device_id: device.id,
+                        req: add_links_from_cnl(&package),
+                        origin: AddOrigin::ClickNLoad,
+                    });
                     if active {
                         self.tab = Tab::Grabber;
                         self.selection.clear();
@@ -884,6 +973,7 @@ impl App {
         let mut new_zoom: Option<u16> = None;
         let mut open_add = false;
         let mut open_cnl = false;
+        let mut toggle_clipboard = false;
         let ctx = ui.ctx().clone();
         let zoom_now = self.zoom_percent;
         let mut filter_text = match tab {
@@ -1018,6 +1108,27 @@ impl App {
                 {
                     command = Some(Command::RefreshNow);
                 }
+                let clip_active = self.config.clipboard_capture;
+                let clip_tip = if let Some(err) = &self.clipboard_error {
+                    format!("{}: {err}", tr(lang, "clip.error"))
+                } else if clip_active {
+                    tr(lang, "clip.on_tip").to_string()
+                } else {
+                    tr(lang, "clip.off_tip").to_string()
+                };
+                let clip_label = format!(
+                    "{} {}",
+                    if clip_active { icon::CHECK_SQUARE } else { icon::SQUARE },
+                    tr(lang, "clip.button")
+                );
+                if ui
+                    .add_enabled(connected, egui::Button::selectable(clip_active, clip_label))
+                    .on_hover_text(clip_tip)
+                    .on_disabled_hover_text(tr(lang, "error.not_connected"))
+                    .clicked()
+                {
+                    toggle_clipboard = true;
+                }
                 let search =
                     ui.add(egui::TextEdit::singleline(&mut filter_text).desired_width(190.0).hint_text(format!(
                         "{} {}",
@@ -1138,6 +1249,10 @@ impl App {
                 error: self.cnl_error.clone(),
             });
         }
+        if toggle_clipboard {
+            let enabled = !self.config.clipboard_capture;
+            self.set_clipboard_capture(enabled, &ctx);
+        }
         if let Some(lang) = new_lang {
             self.set_lang(lang);
         }
@@ -1169,6 +1284,7 @@ impl App {
         let mut new_zoom: Option<u16> = None;
         let mut open_add = false;
         let mut open_cnl = false;
+        let mut toggle_clipboard = false;
         let mut filter_text = match tab {
             Tab::Downloads => self.filter_downloads.clone(),
             Tab::Grabber => self.filter_grabber.clone(),
@@ -1302,6 +1418,24 @@ impl App {
             {
                 open_add = true;
             }
+            let clip_active = self.config.clipboard_capture;
+            let clip_tip = if let Some(err) = &self.clipboard_error {
+                format!("{}: {err}", tr(lang, "clip.error"))
+            } else if clip_active {
+                tr(lang, "clip.on_tip").to_string()
+            } else {
+                tr(lang, "clip.off_tip").to_string()
+            };
+            let clip_label =
+                format!("{} {}", if clip_active { icon::CHECK_SQUARE } else { icon::SQUARE }, tr(lang, "clip.button"));
+            if ui
+                .add_enabled(connected, egui::Button::selectable(clip_active, clip_label))
+                .on_hover_text(clip_tip)
+                .on_disabled_hover_text(tr(lang, "error.not_connected"))
+                .clicked()
+            {
+                toggle_clipboard = true;
+            }
         });
 
         ui.add_space(2.0);
@@ -1377,6 +1511,10 @@ impl App {
                 default_device: self.config.cnl_default_device.clone(),
                 error: self.cnl_error.clone(),
             });
+        }
+        if toggle_clipboard {
+            let enabled = !self.config.clipboard_capture;
+            self.set_clipboard_capture(enabled, &ctx);
         }
         if let Some(lang) = new_lang {
             self.set_lang(lang);
@@ -1997,6 +2135,9 @@ impl App {
                 } else if ui.add_enabled(connected, egui::Button::new(tr(lang, "action.move_to_downloads"))).clicked() {
                     menu_action = Some(MenuAction::MoveToDownloads);
                 }
+                if ui.add_enabled(connected, egui::Button::new(tr(lang, "action.move_to_new_package"))).clicked() {
+                    menu_action = Some(MenuAction::MoveToNewPackage);
+                }
                 if ui
                     .add_enabled(connected && targets.len() == 1, egui::Button::new(tr(lang, "action.rename")))
                     .clicked()
@@ -2398,7 +2539,7 @@ impl App {
                         ui.add(
                             egui::TextEdit::singleline(directory)
                                 .desired_width(f32::INFINITY)
-                                .hint_text(tr(lang, "dialog.add.optional")),
+                                .hint_text(tr(lang, "dialog.move_package.directory_hint")),
                         );
                         if let Some(error) = error {
                             ui.colored_label(theme::RED, *error);
@@ -2409,18 +2550,19 @@ impl App {
                                 keep = false;
                             }
                             let save = ui.button(tr(lang, "dialog.rename.save")).clicked()
-                                || (name_edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                                || ui.input(|i| i.key_pressed(egui::Key::Enter));
                             if save {
                                 let trimmed = name.trim();
                                 if trimmed.is_empty() {
                                     *error = Some(tr(lang, "dialog.move_package.empty"));
                                 } else {
+                                    let directory_path = resolve_package_path(directory.trim(), trimmed);
                                     command = Some(Command::MoveToNewPackage {
                                         tab: *tab,
                                         link_ids: link_ids.clone(),
                                         package_ids: package_ids.clone(),
                                         name: trimmed.to_string(),
-                                        directory: directory.trim().to_string(),
+                                        directory: directory_path,
                                     });
                                     keep = false;
                                 }
@@ -2545,6 +2687,7 @@ impl App {
                                 command = Some(Command::AddLinksToDevice {
                                     device_id: device.id.clone(),
                                     req: add_links_from_cnl(package),
+                                    origin: AddOrigin::ClickNLoad,
                                 });
                                 if *remember {
                                     save_cnl_default = Some(device.id.clone());
@@ -2757,6 +2900,37 @@ fn route_indicator(lang: Lang, direct: Option<&str>) -> (&'static str, Color32, 
     }
 }
 
+/// Extract downloadable links from arbitrary clipboard text.
+fn extract_clipboard_links(text: &str) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut links = Vec::new();
+    for raw in text.split_whitespace() {
+        let token = raw
+            .trim_matches(|c: char| matches!(c, '"' | '\'' | '<' | '>' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';'))
+            .trim_end_matches('.');
+        if token.is_empty() {
+            continue;
+        }
+        let lower = token.to_ascii_lowercase();
+        let url = if lower.starts_with("http://")
+            || lower.starts_with("https://")
+            || lower.starts_with("ftp://")
+            || lower.starts_with("magnet:")
+            || lower.starts_with("dlc://")
+        {
+            token.to_string()
+        } else if lower.starts_with("www.") {
+            format!("http://{token}")
+        } else {
+            continue;
+        };
+        if seen.insert(url.clone()) {
+            links.push(url);
+        }
+    }
+    links
+}
+
 fn focus_app(ctx: &egui::Context) {
     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -2815,6 +2989,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         crate::scroll::apply(&ctx, &mut self.scroll_accel);
         self.poll_cnl(&ctx);
+        self.poll_clipboard();
         if self.dialog.is_none() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.selection.clear();
             self.anchor = None;
@@ -2846,6 +3021,9 @@ impl eframe::App for App {
         if busy {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
+        if self.config.clipboard_capture {
+            ctx.request_repaint_after(Duration::from_millis(350));
+        }
 
         if self.login_screen_needed() {
             self.show_login(ui);
@@ -2873,6 +3051,14 @@ mod tests {
         assert_eq!(pretty_package_path("/output/Primer", "Primer", false), "/output/Primer");
         assert_eq!(pretty_package_path("/output/Other", "Primer", true), "/output/Other");
         assert_eq!(pretty_package_path("/output/Primer", "", true), "/output/Primer");
+    }
+
+    #[test]
+    fn clipboard_extracts_links_and_ignores_other_text() {
+        let text =
+            "mira esto: https://example.com/a, www.example.org/b\nmagnet:?xt=urn:btih:abc (https://example.com/a)";
+        let links = extract_clipboard_links(text);
+        assert_eq!(links, vec!["https://example.com/a", "http://www.example.org/b", "magnet:?xt=urn:btih:abc"]);
     }
 
     #[test]

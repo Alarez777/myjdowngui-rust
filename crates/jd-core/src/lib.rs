@@ -11,5 +11,5 @@ pub mod state;
 
 pub use cache::SnapshotStore;
 pub use config::Config;
-pub use runtime::{Command, CoreHandle, LoginRequest};
+pub use runtime::{AddOrigin, Command, CoreHandle, LoginRequest};
 pub use state::{ConnectionStatus, CoreState, Notice, Overlay, QueryResult, SnapshotIssues};

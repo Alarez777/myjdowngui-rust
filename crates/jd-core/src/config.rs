@@ -50,6 +50,8 @@ pub struct Config {
     pub cnl_port: u16,
     /// Device id/name that receives Click'N'Load packages without asking.
     pub cnl_default_device: Option<String>,
+    /// Monitor the clipboard and add captured links to the current device.
+    pub clipboard_capture: bool,
     /// Extra direct addresses keyed by device id or name.
     pub direct_addresses: BTreeMap<String, Vec<String>>,
 }
@@ -69,6 +71,7 @@ impl Default for Config {
             cnl_enabled: true,
             cnl_port: 9666,
             cnl_default_device: None,
+            clipboard_capture: false,
             direct_addresses: BTreeMap::new(),
         }
     }
@@ -214,6 +217,7 @@ mod tests {
         assert!(cfg.cnl_enabled);
         assert_eq!(cfg.cnl_port, 9666);
         assert!(cfg.cnl_default_device.is_none());
+        assert!(!cfg.clipboard_capture);
     }
 
     #[test]

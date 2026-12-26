@@ -311,7 +311,12 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ),
     ("dialog.move_package.title", "Mover a nuevo paquete", "Move to new package"),
     ("dialog.move_package.name", "Nombre del paquete", "Package name"),
-    ("dialog.move_package.directory", "Carpeta de destino (opcional)", "Destination folder (optional)"),
+    ("dialog.move_package.directory", "Ruta de destino", "Destination path"),
+    (
+        "dialog.move_package.directory_hint",
+        "Vacío = conservar carpeta actual; <jd:packagename> usa el nombre del paquete",
+        "Empty = keep current folder; <jd:packagename> uses the package name",
+    ),
     ("dialog.move_package.empty", "El nombre no puede estar vacío.", "The name cannot be empty."),
     ("dialog.urls.title", "URLs de descarga", "Download URLs"),
     ("dialog.urls.empty", "No hay URLs para la selección.", "No URLs for the selection."),
@@ -382,6 +387,18 @@ const STRINGS: &[(&str, &str, &str)] = &[
     ("dialog.cnl.choose.links", "Enlaces", "Links"),
     ("dialog.cnl.choose.remember", "Recordar como instancia predeterminada", "Remember as default instance"),
     ("dialog.cnl.choose.cancel", "Cancelar", "Cancel"),
+    ("clip.button", "Portapapeles", "Clipboard"),
+    (
+        "clip.off_tip",
+        "Capturar enlaces copiados al portapapeles y añadirlos a la instancia actual.",
+        "Capture links copied to the clipboard and add them to the current instance.",
+    ),
+    (
+        "clip.on_tip",
+        "Capturando portapapeles para la instancia actual. Pulsa para detener.",
+        "Capturing clipboard for the current instance. Click to stop.",
+    ),
+    ("clip.error", "No se pudo acceder al portapapeles", "Could not access the clipboard"),
 ];
 
 pub fn tr(lang: Lang, key: &str) -> &'static str {

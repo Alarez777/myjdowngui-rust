@@ -42,6 +42,12 @@ pub struct LoginRequest {
     pub direct_addresses: BTreeMap<String, Vec<String>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AddOrigin {
+    ClickNLoad,
+    Clipboard,
+}
+
 #[derive(Debug, Clone)]
 pub enum Command {
     Login(LoginRequest),
@@ -97,6 +103,7 @@ pub enum Command {
     AddLinksToDevice {
         device_id: String,
         req: AddLinks,
+        origin: AddOrigin,
     },
     SkipCaptcha {
         id: i64,
@@ -456,7 +463,7 @@ impl Worker {
             Command::ShowDownloadUrls { .. }
             | Command::ShowPackageArchiveSettings { .. }
             | Command::ShowFolderOptions => self.query(command),
-            Command::AddLinksToDevice { device_id, req } => self.add_links_to_device(device_id, req),
+            Command::AddLinksToDevice { device_id, req, origin } => self.add_links_to_device(device_id, req, origin),
             other => self.action(other),
         }
     }
@@ -1033,7 +1040,7 @@ impl Worker {
     /// Add a Click'N'Load package to a specific device. The active device is
     /// used directly; another device gets a short-lived session of its own so
     /// the visible device and its direct route are left untouched.
-    fn add_links_to_device(&mut self, device_id: String, req: AddLinks) {
+    fn add_links_to_device(&mut self, device_id: String, req: AddLinks, origin: AddOrigin) {
         if self.api.is_none() || self.state.connection != ConnectionStatus::Connected {
             self.set_notice("JDownloader is not connected", true);
             self.publish();
@@ -1063,8 +1070,12 @@ impl Worker {
                     .map(|device| device.name.clone())
                     .unwrap_or(device_id);
                 let count = req.links.split_whitespace().count();
+                let label = match origin {
+                    AddOrigin::ClickNLoad => "Click'N'Load",
+                    AddOrigin::Clipboard => "Clipboard",
+                };
                 self.state.notice = Some(Notice {
-                    text: format!("Click'N'Load: {count} link(s) added to {name}"),
+                    text: format!("{label}: {count} link(s) added to {name}"),
                     error: false,
                     at: Instant::now(),
                 });

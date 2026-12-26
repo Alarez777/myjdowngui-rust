@@ -25,8 +25,10 @@ Native, performance-focused desktop client to control a **remote JDownloader 2**
 - **Selection bar always visible**: with no selection it offers select all or packages only; with a selection it shows the actions, move up/down buttons for the selection and clear selection (also with Esc). Rows do not select text on drag, so click and double-click (expand/collapse package) always work.
 - **Delete key**: pressing Delete asks for confirmation before removing the selection (with a “don't show again” option, remembered in `config.toml`); Enter confirms and Esc cancels.
 - **Click'N'Load without browser extension**: local listener on `127.0.0.1:9666` captures browser Click'N'Load packages and forwards them to the remote JDownloader; automatic with one instance, chooser with several, optional default instance and focus request.
+- **Clipboard capture**: a check-state button in the header monitors the clipboard and adds copied links to the current JDownloader instance; the state is remembered in `config.toml`.
 - Actions: start, stop, pause/resume, enable/disable, force download, reset, priority, rename, check online status, show/copy download URLs, download path and password, stop mark, resume, split by hoster, move to new package, archive settings (extract now, archive password list, extraction folder and post-extraction options), selective cleanup, and add and start downloads from LinkGrabber.
 - **Add links** dialog (package, remote folder, passwords, priority, auto-start).
+- **Move to new package** from the selection bar and context menu for one or several packages/links; the dialog asks for the package name and destination path, prefilled with the `<jd:packagename>` placeholder when selected packages use package-name subfolders, and Enter confirms.
 - **Package properties panel**: selecting a single package shows a JDownloader-style panel at the bottom with package name, save path (shows `/output/<jd:packagename>` when the subfolder-by-package rule is active, with recent folders and mount points under “Browse”), comment, priority, archive password and auto-extraction; changes are applied on Enter or when leaving the field. Labels are sized from the actual text width, so they fit at any zoom and in both languages. When the panel opens for a package near the bottom, the table scrolls just enough to keep it visible.
 - Synchronization with a long-lived **events channel** plus adaptive polling (1 s while downloading, 30 s idle with live events) and backoff retries. Per-part errors (e.g. the LinkGrabber list) are shown as a warning and do not discard the rest of the data.
 - **Local cache** per device: the last snapshot is shown immediately on startup or device switch while it refreshes in the background.
@@ -150,7 +152,7 @@ AppImage compliance:
 
 ## Configuration and data
 
-The app creates its configuration automatically; normal use does not require editing files. Interface options (language, zoom, remembered credentials, delete confirmation, Click'N'Load port/default instance, etc.) are available from the app, and direct connection settings are configured in JDownloader's Advanced Settings as described above.
+The app creates its configuration automatically; normal use does not require editing files. Interface options (language, zoom, remembered credentials, delete confirmation, clipboard capture, Click'N'Load port/default instance, etc.) are available from the app, and direct connection settings are configured in JDownloader's Advanced Settings as described above.
 
 - `~/.config/myjdowngui-rust/config.toml` — app configuration, mode `0600`.
 - `~/.cache/myjdowngui-rust/devices/<id>.snap.zst` — last known snapshot per device, mode `0600`.

@@ -205,12 +205,13 @@ impl App {
             MenuAction::RemoveStopMark => self.core.send(jd_core::Command::RemoveStopMark),
             MenuAction::Resume => self.core.send(jd_core::Command::Resume { link_ids, package_ids }),
             MenuAction::MoveToNewPackage => {
+                let directory = default_move_directory(packages, &targets);
                 self.dialog = Some(Dialog::MoveToNewPackage {
                     tab,
                     link_ids,
                     package_ids,
                     name: String::new(),
-                    directory: String::new(),
+                    directory,
                     error: None,
                 });
             }
@@ -698,6 +699,36 @@ fn draw_status_cell(ui: &mut Ui, lang: Lang, state: &CoreState, packages: &[Pack
     }
 }
 
+/// Prefill the destination path of "Move to new package": when every
+/// selected package lives in its own `<package name>` subfolder, show the
+/// JDownloader placeholder `/base/<jd:packagename>` instead of a concrete
+/// package name.
+fn default_move_directory(packages: &[Package], targets: &[Row]) -> String {
+    let mut indices: Vec<usize> = targets.iter().map(|row| row.package).collect();
+    indices.sort_unstable();
+    indices.dedup();
+    let mut raw_paths = Vec::new();
+    let mut templates = Vec::new();
+    for index in indices {
+        let pkg = &packages[index];
+        let Some(raw) = pkg.save_to.as_deref().map(str::trim).filter(|path| !path.is_empty()) else {
+            return String::new();
+        };
+        raw_paths.push(raw.to_string());
+        templates.push(crate::app::pretty_package_path(raw, &pkg.name, true));
+    }
+    if templates.is_empty() {
+        return String::new();
+    }
+    if templates.iter().all(|template| template == &templates[0]) {
+        templates.remove(0)
+    } else if raw_paths.iter().all(|path| path == &raw_paths[0]) {
+        raw_paths.remove(0)
+    } else {
+        String::new()
+    }
+}
+
 fn informative_status(state: RowState, raw: Option<&str>) -> Option<&str> {
     matches!(state, RowState::Queued | RowState::Waiting | RowState::Disabled | RowState::Skipped | RowState::Offline)
         .then_some(raw)
@@ -991,6 +1022,30 @@ mod tests {
         assert_eq!(informative_status(RowState::Waiting, Some(blocked)), Some(blocked));
         assert_eq!(informative_status(RowState::Finished, Some("Terminado")), None);
         assert_eq!(informative_status(RowState::Queued, None), None);
+    }
+
+    #[test]
+    fn move_to_new_package_keeps_package_name_placeholder() {
+        let pkg_a =
+            Package { uuid: 1, name: "First".into(), save_to: Some("/output/First".into()), ..Default::default() };
+        let pkg_b =
+            Package { uuid: 2, name: "Second".into(), save_to: Some("/output/Second".into()), ..Default::default() };
+        let packages = vec![pkg_a, pkg_b];
+        let targets = vec![
+            Row { kind: RowKind::Package, package: 0, link: None },
+            Row { kind: RowKind::Package, package: 1, link: None },
+        ];
+        assert_eq!(default_move_directory(&packages, &targets), "/output/<jd:packagename>");
+        let single = vec![Package {
+            uuid: 1,
+            name: "First".into(),
+            save_to: Some("/output/First".into()),
+            ..Default::default()
+        }];
+        assert_eq!(
+            default_move_directory(&single, &[Row { kind: RowKind::Package, package: 0, link: None }]),
+            "/output/<jd:packagename>"
+        );
     }
 
     #[test]
