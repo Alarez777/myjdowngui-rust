@@ -1988,7 +1988,6 @@ impl App {
                         .add_enabled(
                             connected && archive_ready,
                             egui::TextEdit::singleline(&mut form.archive_password)
-                                .password(true)
                                 .desired_width(password_width)
                                 .hint_text(tr(lang, "props.archive_password_hint")),
                         )
@@ -2411,7 +2410,6 @@ impl App {
                         ui.label(tr(lang, "dialog.download_password.label"));
                         let edit = ui.add(
                             egui::TextEdit::singleline(password)
-                                .password(true)
                                 .desired_width(f32::INFINITY)
                                 .hint_text(tr(lang, "dialog.password.hint")),
                         );
@@ -2448,7 +2446,6 @@ impl App {
                         ui.label(tr(lang, "dialog.archive_password.label"));
                         let edit = ui.add(
                             egui::TextEdit::singleline(password)
-                                .password(true)
                                 .desired_width(f32::INFINITY)
                                 .hint_text(tr(lang, "dialog.password.hint")),
                         );
