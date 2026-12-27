@@ -185,6 +185,28 @@ pub enum QueryResult {
         history: Vec<String>,
         roots: Vec<String>,
     },
+    ConfigEntries {
+        tag: String,
+        entries: Vec<crate::api::ConfigEntry>,
+    },
+    Plugins {
+        plugins: Vec<crate::api::Plugin>,
+    },
+    Extensions {
+        extensions: Vec<crate::api::Extension>,
+    },
+    Accounts {
+        accounts: Vec<crate::api::Account>,
+    },
+    BasicAuth {
+        entries: Vec<crate::api::BasicAuth>,
+    },
+    About {
+        about: Box<crate::api::About>,
+    },
+    LogCreated {
+        id: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -216,6 +238,8 @@ pub struct CoreState {
     pub query_seq: u64,
     /// Last answer to a one-off query, if any.
     pub query: Option<QueryResult>,
+    /// Bumped after settings-changing actions so the settings tab can reload.
+    pub settings_rev: u64,
 }
 
 impl Default for CoreState {
@@ -239,6 +263,7 @@ impl Default for CoreState {
             loading: false,
             query_seq: 0,
             query: None,
+            settings_rev: 0,
         }
     }
 }

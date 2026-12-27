@@ -14,6 +14,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use myjd::{Device, Error as MyJdError, MyJd};
+use serde_json::Value;
 
 use crate::api::{AddLinks, ArchiveToggle, CleanupAction, JdApi, Link, Package, Snapshot, Status};
 use crate::cache::SnapshotStore;
@@ -209,6 +210,63 @@ pub enum Command {
         package_id: i64,
     },
     ShowFolderOptions,
+    LoadConfig {
+        tag: String,
+        pattern: String,
+    },
+    LoadPlugins,
+    LoadPluginConfig {
+        class_name: String,
+    },
+    LoadExtensions,
+    LoadAccounts,
+    LoadBasicAuth,
+    LoadAbout,
+    CreateLog,
+    SetConfig {
+        interface: String,
+        storage: String,
+        key: String,
+        value: Value,
+    },
+    SetPluginConfig {
+        interface: String,
+        display_name: String,
+        key: String,
+        value: Value,
+    },
+    AddAccount {
+        hoster: String,
+        username: String,
+        password: String,
+    },
+    RemoveAccount {
+        id: i64,
+    },
+    RefreshAccounts,
+    AddBasicAuth {
+        kind: String,
+        hostmask: String,
+        username: String,
+        password: String,
+    },
+    RemoveBasicAuth {
+        id: i64,
+    },
+    SetExtensionEnabled {
+        id: String,
+        enabled: bool,
+    },
+    InstallExtension {
+        id: String,
+    },
+    RunUpdateCheck,
+    UpdateAndRestart,
+    RestartJd,
+    ExitJd,
+    ShutdownOs,
+    HibernateOs,
+    StandbyOs,
 }
 
 #[derive(Debug)]
@@ -462,7 +520,15 @@ impl Worker {
             }
             Command::ShowDownloadUrls { .. }
             | Command::ShowPackageArchiveSettings { .. }
-            | Command::ShowFolderOptions => self.query(command),
+            | Command::ShowFolderOptions
+            | Command::LoadConfig { .. }
+            | Command::LoadPlugins
+            | Command::LoadPluginConfig { .. }
+            | Command::LoadExtensions
+            | Command::LoadAccounts
+            | Command::LoadBasicAuth
+            | Command::LoadAbout
+            | Command::CreateLog => self.query(command),
             Command::AddLinksToDevice { device_id, req, origin } => self.add_links_to_device(device_id, req, origin),
             other => self.action(other),
         }
@@ -1013,6 +1079,9 @@ impl Worker {
         match result {
             Ok(()) => {
                 self.state.notice = None;
+                if touches_settings(&command) {
+                    self.state.settings_rev = self.state.settings_rev.wrapping_add(1);
+                }
                 self.status_dirty = true;
                 self.publish();
                 if self.poll_in_flight {
@@ -1221,8 +1290,51 @@ fn perform(api: &mut JdApi, command: &Command) -> myjd::Result<()> {
             api.set_package_archive_password(package_ids, password)
         }
         Command::SetPackageAutoExtract { package_ids, enabled } => api.set_package_auto_extract(package_ids, *enabled),
+        Command::SetConfig { interface, storage, key, value } => {
+            let ok = api.config_set(interface, storage, key, value)?;
+            if ok { Ok(()) } else { Err(MyJdError::Message("JDownloader rejected the setting value".into())) }
+        }
+        Command::SetPluginConfig { interface, display_name, key, value } => {
+            api.set_plugin_config(interface, display_name, key, value)
+        }
+        Command::AddAccount { hoster, username, password } => api.add_account(hoster, username, password),
+        Command::RemoveAccount { id } => api.remove_accounts(&[*id]),
+        Command::RefreshAccounts => api.refresh_accounts(&[]),
+        Command::AddBasicAuth { kind, hostmask, username, password } => {
+            api.add_basic_auth(kind, hostmask, username, password)
+        }
+        Command::RemoveBasicAuth { id } => api.remove_basic_auth(&[*id]),
+        Command::SetExtensionEnabled { id, enabled } => api.set_extension_enabled(id, *enabled),
+        Command::InstallExtension { id } => api.install_extension(id),
+        Command::RunUpdateCheck => api.run_update_check(),
+        Command::UpdateAndRestart => api.update_and_restart(),
+        Command::RestartJd => api.restart_jd(),
+        Command::ExitJd => api.exit_jd(),
+        Command::ShutdownOs => api.shutdown_os(),
+        Command::HibernateOs => api.hibernate_os(),
+        Command::StandbyOs => api.standby_os(),
         _ => Ok(()),
     }
+}
+
+fn touches_settings(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::AddAccount { .. }
+            | Command::RemoveAccount { .. }
+            | Command::RefreshAccounts
+            | Command::AddBasicAuth { .. }
+            | Command::RemoveBasicAuth { .. }
+            | Command::SetExtensionEnabled { .. }
+            | Command::InstallExtension { .. }
+            | Command::RunUpdateCheck
+            | Command::UpdateAndRestart
+            | Command::RestartJd
+            | Command::ExitJd
+            | Command::ShutdownOs
+            | Command::HibernateOs
+            | Command::StandbyOs
+    )
 }
 
 fn perform_query(api: &mut JdApi, command: &Command) -> myjd::Result<QueryResult> {
@@ -1265,6 +1377,20 @@ fn perform_query(api: &mut JdApi, command: &Command) -> myjd::Result<QueryResult
             let roots = api.storage_roots().unwrap_or_default().into_iter().filter_map(|root| root.path).collect();
             Ok(QueryResult::FolderOptions { history, roots })
         }
+        Command::LoadConfig { tag, pattern } => {
+            let entries = api.config_list(pattern)?;
+            Ok(QueryResult::ConfigEntries { tag: tag.clone(), entries })
+        }
+        Command::LoadPlugins => Ok(QueryResult::Plugins { plugins: api.plugins()? }),
+        Command::LoadPluginConfig { class_name } => Ok(QueryResult::ConfigEntries {
+            tag: format!("plugin:{class_name}"),
+            entries: api.plugin_config(class_name)?,
+        }),
+        Command::LoadExtensions => Ok(QueryResult::Extensions { extensions: api.extensions()? }),
+        Command::LoadAccounts => Ok(QueryResult::Accounts { accounts: api.accounts()? }),
+        Command::LoadBasicAuth => Ok(QueryResult::BasicAuth { entries: api.basic_auth_list()? }),
+        Command::LoadAbout => Ok(QueryResult::About { about: Box::new(api.about()?) }),
+        Command::CreateLog => Ok(QueryResult::LogCreated { id: api.create_log()? }),
         _ => Err(MyJdError::Message("unsupported query".to_string())),
     }
 }

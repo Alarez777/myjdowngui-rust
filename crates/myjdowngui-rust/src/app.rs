@@ -289,6 +289,8 @@ pub struct App {
     clipboard_last: Option<String>,
     clipboard_next_poll: Option<Instant>,
     clipboard_error: Option<String>,
+    pub(crate) settings_open: bool,
+    pub(crate) settings: crate::settings::SettingsState,
 }
 
 impl App {
@@ -360,6 +362,8 @@ impl App {
             clipboard_last: None,
             clipboard_next_poll: None,
             clipboard_error: None,
+            settings_open: false,
+            settings: crate::settings::SettingsState::default_filters(),
         };
         app.restart_cnl(&ctx);
         if auto_login {
@@ -586,6 +590,7 @@ impl App {
                             self.folder_options = Some(FolderOptions { history, roots });
                             self.folder_options_pending = false;
                         }
+                        other => self.settings.handle_query(other),
                     }
                 }
             }
@@ -944,12 +949,18 @@ impl App {
             .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(12, 5)))
             .show(root_ui, |ui| self.status_contents(ui));
 
-        self.package_properties_panel(root_ui);
+        if !self.settings_open {
+            self.package_properties_panel(root_ui);
+        }
 
         egui::CentralPanel::default_margins().frame(egui::Frame::new().fill(theme::BG)).show(root_ui, |ui| {
-            self.selection_toolbar(ui);
-            let tab = self.tab;
-            self.table_ui(ui, tab);
+            if self.settings_open {
+                self.settings_ui(ui);
+            } else {
+                self.selection_toolbar(ui);
+                let tab = self.tab;
+                self.table_ui(ui, tab);
+            }
         });
     }
 
@@ -974,6 +985,7 @@ impl App {
         let mut open_add = false;
         let mut open_cnl = false;
         let mut toggle_clipboard = false;
+        let mut switch_settings = false;
         let ctx = ui.ctx().clone();
         let zoom_now = self.zoom_percent;
         let mut filter_text = match tab {
@@ -1161,11 +1173,23 @@ impl App {
                 };
                 format!("{name} ({n})")
             };
-            if ui.selectable_label(self.tab == Tab::Downloads, tab_label(Tab::Downloads, downloads_n)).clicked() {
+            if ui
+                .selectable_label(
+                    !self.settings_open && self.tab == Tab::Downloads,
+                    tab_label(Tab::Downloads, downloads_n),
+                )
+                .clicked()
+            {
                 switch_tab = Some(Tab::Downloads);
             }
-            if ui.selectable_label(self.tab == Tab::Grabber, tab_label(Tab::Grabber, grabber_n)).clicked() {
+            if ui
+                .selectable_label(!self.settings_open && self.tab == Tab::Grabber, tab_label(Tab::Grabber, grabber_n))
+                .clicked()
+            {
                 switch_tab = Some(Tab::Grabber);
+            }
+            if ui.selectable_label(self.settings_open, tr(lang, "tabs.settings")).clicked() {
+                switch_settings = true;
             }
 
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1231,12 +1255,19 @@ impl App {
             }
             self.view_gen += 1;
         }
-        if let Some(new_tab) = switch_tab
-            && new_tab != self.tab
-        {
-            self.tab = new_tab;
+        if switch_settings {
+            self.settings_open = true;
             self.selection.clear();
             self.anchor = None;
+            self.package_props = None;
+            self.pending_reveal = None;
+        } else if let Some(new_tab) = switch_tab {
+            self.settings_open = false;
+            if new_tab != self.tab {
+                self.tab = new_tab;
+                self.selection.clear();
+                self.anchor = None;
+            }
         }
         if open_add {
             self.dialog = Some(Dialog::AddLinks(AddLinksForm::default()));
@@ -1285,6 +1316,7 @@ impl App {
         let mut open_add = false;
         let mut open_cnl = false;
         let mut toggle_clipboard = false;
+        let mut switch_settings = false;
         let mut filter_text = match tab {
             Tab::Downloads => self.filter_downloads.clone(),
             Tab::Grabber => self.filter_grabber.clone(),
@@ -1449,11 +1481,20 @@ impl App {
                 };
                 format!("{name} ({n})")
             };
-            if ui.selectable_label(tab == Tab::Downloads, tab_label(Tab::Downloads, downloads_n)).clicked() {
+            if ui
+                .selectable_label(!self.settings_open && tab == Tab::Downloads, tab_label(Tab::Downloads, downloads_n))
+                .clicked()
+            {
                 switch_tab = Some(Tab::Downloads);
             }
-            if ui.selectable_label(tab == Tab::Grabber, tab_label(Tab::Grabber, grabber_n)).clicked() {
+            if ui
+                .selectable_label(!self.settings_open && tab == Tab::Grabber, tab_label(Tab::Grabber, grabber_n))
+                .clicked()
+            {
                 switch_tab = Some(Tab::Grabber);
+            }
+            if ui.selectable_label(self.settings_open, tr(lang, "tabs.settings")).clicked() {
+                switch_settings = true;
             }
             if self.state.connection == ConnectionStatus::Connected {
                 let (route_icon, route_color, route_text, route_tip) =
@@ -1494,12 +1535,19 @@ impl App {
             }
             self.view_gen = self.view_gen.wrapping_add(1);
         }
-        if let Some(new_tab) = switch_tab
-            && new_tab != self.tab
-        {
-            self.tab = new_tab;
+        if switch_settings {
+            self.settings_open = true;
             self.selection.clear();
             self.anchor = None;
+            self.package_props = None;
+            self.pending_reveal = None;
+        } else if let Some(new_tab) = switch_tab {
+            self.settings_open = false;
+            if new_tab != self.tab {
+                self.tab = new_tab;
+                self.selection.clear();
+                self.anchor = None;
+            }
         }
         if open_add {
             self.dialog = Some(Dialog::AddLinks(AddLinksForm::default()));

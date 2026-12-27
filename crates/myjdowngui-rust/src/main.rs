@@ -2,6 +2,7 @@ mod app;
 mod format;
 mod i18n;
 mod scroll;
+mod settings;
 mod table;
 mod theme;
 

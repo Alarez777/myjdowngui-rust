@@ -291,6 +291,9 @@ pub struct ConfigEntry {
     pub docs: Option<String>,
     pub value: Option<Value>,
     pub default_value: Option<Value>,
+    #[serde(default)]
+    pub enum_options: Vec<Vec<Option<String>>>,
+    pub enum_label: Option<String>,
 }
 
 impl ConfigEntry {
@@ -428,6 +431,45 @@ pub struct Account {
     pub traffic_max: Option<i64>,
     pub error_type: Option<String>,
     pub error_string: Option<String>,
+}
+
+/// An installed or optional JDownloader extension from `/extensions/list`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Extension {
+    pub id: String,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub enabled: Option<bool>,
+    pub installed: Option<bool>,
+    pub icon_key: Option<String>,
+    pub config_interface: Option<String>,
+}
+
+/// A plugin with its own settings from `/plugins/list`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Plugin {
+    pub class_name: Option<String>,
+    pub display_name: Option<String>,
+    pub pattern: Option<String>,
+    pub version: Option<String>,
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
+}
+
+/// HTTP/FTP basic authentication entry from `/accountsV2/listBasicAuth`.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BasicAuth {
+    pub id: i64,
+    pub hostmask: Option<String>,
+    pub username: Option<String>,
+    pub enabled: Option<bool>,
+    pub created: Option<i64>,
+    pub last_validated: Option<i64>,
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
 }
 
 /// The GUI's "add links" dialog, field by field.
@@ -1078,6 +1120,75 @@ impl JdApi {
         self.call_unit("/accountsV2/refreshAccounts", &[json!(ids)])
     }
 
+    pub fn add_account(&mut self, hoster: &str, username: &str, password: &str) -> Result<()> {
+        self.call_unit("/accountsV2/addAccount", &[json!(hoster), json!(username), json!(password)])
+    }
+
+    pub fn remove_accounts(&mut self, ids: &[i64]) -> Result<()> {
+        self.call_unit("/accountsV2/removeAccounts", &[json!(ids)])
+    }
+
+    pub fn basic_auth_list(&mut self) -> Result<Vec<BasicAuth>> {
+        self.call("/accountsV2/listBasicAuth", &[])
+    }
+
+    pub fn add_basic_auth(&mut self, kind: &str, hostmask: &str, username: &str, password: &str) -> Result<()> {
+        let _: i64 =
+            self.call("/accountsV2/addBasicAuth", &[json!(kind), json!(hostmask), json!(username), json!(password)])?;
+        Ok(())
+    }
+
+    pub fn remove_basic_auth(&mut self, ids: &[i64]) -> Result<()> {
+        let _: bool = self.call("/accountsV2/removeBasicAuths", &[json!(ids)])?;
+        Ok(())
+    }
+
+    pub fn extensions(&mut self) -> Result<Vec<Extension>> {
+        self.call(
+            "/extensions/list",
+            &[json!({
+                "installed": true, "enabled": true, "name": true, "iconKey": true,
+                "description": true, "configInterface": true,
+            })],
+        )
+    }
+
+    pub fn set_extension_enabled(&mut self, id: &str, enabled: bool) -> Result<()> {
+        let _: bool = self.call("/extensions/setEnabled", &[json!(id), json!(enabled)])?;
+        Ok(())
+    }
+
+    pub fn install_extension(&mut self, id: &str) -> Result<()> {
+        let _: bool = self.call("/extensions/install", &[json!(id)])?;
+        Ok(())
+    }
+
+    pub fn plugins(&mut self) -> Result<Vec<Plugin>> {
+        self.call("/plugins/list", &[json!({})])
+    }
+
+    /// Settings of one plugin, addressed through the same legacy interface
+    /// prefix the JDownloader web UI uses.
+    pub fn plugin_config(&mut self, class_name: &str) -> Result<Vec<ConfigEntry>> {
+        self.call_long(
+            "/plugins/query",
+            &[json!({
+                "configInterface": format!("deprecated.{class_name}"),
+                "description": true, "values": true, "defaultValues": true, "enumInfo": true,
+            })],
+            CONFIG_TIMEOUT,
+        )
+    }
+
+    pub fn set_plugin_config(&mut self, interface: &str, display_name: &str, key: &str, value: &Value) -> Result<()> {
+        let ok: bool = self.call_long(
+            "/plugins/set",
+            &[json!(interface), json!(display_name), json!(key), value.clone()],
+            CONFIG_TIMEOUT,
+        )?;
+        if ok { Ok(()) } else { Err(Error::Message("JDownloader rejected the plugin setting".to_string())) }
+    }
+
     // --- the JDownloader itself -----------------------------------------
 
     pub fn update_available(&mut self) -> Result<bool> {
@@ -1099,6 +1210,41 @@ impl JdApi {
 
     pub fn exit_jd(&mut self) -> Result<()> {
         self.call_unit("/system/exitJD", &[])
+    }
+
+    pub fn shutdown_os(&mut self) -> Result<()> {
+        self.call_unit("/system/shutdownOS", &[json!(false)])
+    }
+
+    pub fn hibernate_os(&mut self) -> Result<()> {
+        self.call_unit("/system/hibernateOS", &[])
+    }
+
+    pub fn standby_os(&mut self) -> Result<()> {
+        self.call_unit("/system/standbyOS", &[])
+    }
+
+    /// Ask JDownloader to assemble and upload a session log; returns its ID.
+    pub fn create_log(&mut self) -> Result<Option<String>> {
+        #[derive(Deserialize)]
+        struct Folder {
+            created: i64,
+            #[serde(default)]
+            current: bool,
+            #[serde(default)]
+            last_modified: i64,
+        }
+        let folders: Vec<Folder> = self.call("/logs/getAvailableLogs", &[])?;
+        let Some(chosen) = folders.iter().find(|folder| folder.current).or_else(|| folders.first()) else {
+            return Ok(None);
+        };
+        let payload = json!([{
+            "created": chosen.created,
+            "current": chosen.current,
+            "lastModified": chosen.last_modified,
+        }]);
+        let id: Option<String> = self.call_long("/logs/sendLogFile", &[payload], Duration::from_secs(90))?;
+        Ok(id.filter(|value| !value.is_empty()))
     }
 
     /// Ask the router for a new IP, as configured in JDownloader.
@@ -1275,6 +1421,23 @@ mod tests {
         let path = ArchiveSettings { extract_path: Some("/tmp/extract".into()), ..Default::default() };
         let value = serde_json::to_value(&path).unwrap();
         assert_eq!(value, json!({ "extractPath": "/tmp/extract" }));
+    }
+
+    #[test]
+    fn config_entries_accept_null_enum_labels() {
+        let entry: ConfigEntry = serde_json::from_value(serde_json::json!({
+            "abstractType": "ENUM",
+            "defaultValue": "AUTO",
+            "enumOptions": [["OFF", null], ["AUTO", "Automatic"]],
+            "interfaceName": "org.jdownloader.settings.GeneralSettings",
+            "key": "DelayWriteMode",
+            "type": "org.jdownloader.settings.DelayWriteMode",
+            "value": "AUTO"
+        }))
+        .unwrap();
+        assert_eq!(entry.enum_options.len(), 2);
+        assert_eq!(entry.enum_options[0][0].as_deref(), Some("OFF"));
+        assert!(entry.enum_options[0][1].is_none());
     }
 
     #[test]
