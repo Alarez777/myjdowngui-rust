@@ -9,7 +9,7 @@ use std::time::Instant;
 use eframe::egui::{self, Align, Layout, RichText, Sense, Ui};
 use egui_extras::{Column, TableBuilder};
 use egui_phosphor::regular as icon;
-use jd_core::api::{ArchiveToggle, CleanupAction, Package};
+use jd_core::api::{ArchiveToggle, CleanupAction, Link, Package};
 use jd_core::model::{
     Extraction, Reorder, Row, RowKey, RowKind, RowState, Sort, SortKey, Tab, build_rows, collect_ids, extraction_of,
     link_state, package_state, plan_reorder, priorities,
@@ -290,7 +290,7 @@ impl App {
         // configured percentage here would store widths under the new zoom
         // while the layout still has the old size.
         let zoom = (ui.ctx().pixels_per_point() * 100.0).round() as u32;
-        let min_width = if tab == Tab::Downloads { 980.0 } else { 760.0 };
+        let min_width = if tab == Tab::Downloads { 1100.0 } else { 880.0 };
         let mut draw_table = |ui: &mut Ui| {
             // Rows are click/double-click targets; draggable label selection
             // would swallow those gestures.
@@ -304,6 +304,7 @@ impl App {
                     .sense(Sense::click())
                     .column(Column::remainder().at_least(240.0).clip(true))
                     .column(Column::initial(95.0).at_least(60.0).clip(true))
+                    .column(Column::initial(105.0).at_least(80.0).clip(true))
                     .column(Column::initial(85.0).at_least(60.0).clip(true))
                     .column(Column::initial(130.0).at_least(90.0))
                     .column(Column::initial(92.0).at_least(70.0))
@@ -315,6 +316,7 @@ impl App {
                     .header(28.0, |mut header| {
                         header.col(|ui| header_cell(ui, tr(lang, "col.name"), Some(SortKey::Name), sort, &mut events));
                         header.col(|ui| header_cell(ui, tr(lang, "col.host"), None, sort, &mut events));
+                        header.col(|ui| header_cell(ui, tr(lang, "col.availability"), None, sort, &mut events));
                         header.col(|ui| header_cell(ui, tr(lang, "col.size"), Some(SortKey::Size), sort, &mut events));
                         header.col(|ui| {
                             header_cell(ui, tr(lang, "col.progress"), Some(SortKey::Progress), sort, &mut events)
@@ -353,6 +355,7 @@ impl App {
                     .sense(Sense::click())
                     .column(Column::remainder().at_least(260.0).clip(true))
                     .column(Column::initial(120.0).at_least(80.0).clip(true))
+                    .column(Column::initial(105.0).at_least(80.0).clip(true))
                     .column(Column::initial(90.0).at_least(60.0).clip(true))
                     .column(Column::initial(130.0).at_least(90.0).clip(true))
                     .column(Column::initial(130.0).at_least(90.0).clip(true));
@@ -361,6 +364,7 @@ impl App {
                     .header(28.0, |mut header| {
                         header.col(|ui| header_cell(ui, tr(lang, "col.name"), Some(SortKey::Name), sort, &mut events));
                         header.col(|ui| header_cell(ui, tr(lang, "col.host"), None, sort, &mut events));
+                        header.col(|ui| header_cell(ui, tr(lang, "col.availability"), None, sort, &mut events));
                         header.col(|ui| header_cell(ui, tr(lang, "col.size"), Some(SortKey::Size), sort, &mut events));
                         header.col(|ui| header_cell(ui, tr(lang, "col.status"), None, sort, &mut events));
                         header
@@ -519,6 +523,7 @@ fn draw_table_row(
 
     row.col(|ui| draw_name_cell(ui, lang, state, packages, &r, is_expanded, events));
     row.col(|ui| draw_host_cell(ui, packages, &r));
+    row.col(|ui| draw_availability_cell(ui, lang, packages, &r));
     row.col(|ui| draw_size_cell(ui, packages, &r));
     if tab == Tab::Downloads {
         row.col(|ui| draw_progress_cell(ui, state, packages, &r, now));
@@ -611,6 +616,87 @@ fn draw_host_cell(ui: &mut Ui, packages: &[Package], row: &Row) {
         None => package_host(pkg),
     };
     ui.add(egui::Label::new(RichText::new(&host).color(theme::MUTED).small()).truncate()).on_hover_text(&host);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Availability {
+    Online,
+    Offline,
+    Temporary,
+    Mixed { online: i64, total: i64 },
+    Unknown,
+}
+
+fn link_availability(link: &Link) -> Availability {
+    if link.is_offline() {
+        return Availability::Offline;
+    }
+    match link.availability.as_deref().map(str::to_ascii_uppercase).as_deref() {
+        Some("ONLINE") => Availability::Online,
+        Some("OFFLINE") => Availability::Offline,
+        Some("TEMP_UNAVAILABLE") | Some("TEMP") => Availability::Temporary,
+        _ => Availability::Unknown,
+    }
+}
+
+fn package_availability(pkg: &Package) -> Availability {
+    if let (Some(online), Some(offline)) = (pkg.available_online_count, pkg.available_offline_count) {
+        let online = online.max(0);
+        let offline = offline.max(0);
+        let total = online + offline;
+        if total > 0 {
+            return if offline == 0 {
+                Availability::Online
+            } else if online == 0 {
+                Availability::Offline
+            } else {
+                Availability::Mixed { online, total }
+            };
+        }
+    }
+    let mut online = 0_i64;
+    let mut offline = 0_i64;
+    let mut temporary = false;
+    for link in &pkg.links {
+        match link_availability(link) {
+            Availability::Online => online += 1,
+            Availability::Offline => offline += 1,
+            Availability::Temporary => temporary = true,
+            _ => {}
+        }
+    }
+    let total = online + offline;
+    if total > 0 {
+        if offline == 0 {
+            Availability::Online
+        } else if online == 0 {
+            Availability::Offline
+        } else {
+            Availability::Mixed { online, total }
+        }
+    } else if temporary {
+        Availability::Temporary
+    } else {
+        Availability::Unknown
+    }
+}
+
+fn draw_availability_cell(ui: &mut Ui, lang: Lang, packages: &[Package], row: &Row) {
+    let pkg = &packages[row.package];
+    let availability = match row.link {
+        Some(index) => link_availability(&pkg.links[index]),
+        None => package_availability(pkg),
+    };
+    let (text, color) = match availability {
+        Availability::Online => (tr(lang, "avail.online").to_string(), theme::GREEN),
+        Availability::Offline => (tr(lang, "avail.offline").to_string(), theme::RED),
+        Availability::Temporary => (tr(lang, "avail.unavailable").to_string(), theme::YELLOW),
+        Availability::Mixed { online, total } => {
+            (format!("{online}/{total} {}", tr(lang, "avail.short_online")), theme::YELLOW)
+        }
+        Availability::Unknown => ("—".to_string(), theme::MUTED),
+    };
+    ui.add(egui::Label::new(RichText::new(&text).color(color)).truncate()).on_hover_text(text);
 }
 
 fn draw_size_cell(ui: &mut Ui, packages: &[Package], row: &Row) {
@@ -1046,6 +1132,33 @@ mod tests {
             default_move_directory(&single, &[Row { kind: RowKind::Package, package: 0, link: None }]),
             "/output/<jd:packagename>"
         );
+    }
+
+    #[test]
+    fn availability_uses_counts_and_link_states() {
+        let mut pkg = Package {
+            uuid: 1,
+            available_online_count: Some(2),
+            available_offline_count: Some(0),
+            ..Default::default()
+        };
+        assert_eq!(package_availability(&pkg), Availability::Online);
+        pkg.available_online_count = Some(1);
+        pkg.available_offline_count = Some(1);
+        assert_eq!(package_availability(&pkg), Availability::Mixed { online: 1, total: 2 });
+        let pkg = Package {
+            uuid: 1,
+            links: vec![
+                Link { availability: Some("OFFLINE".into()), ..Default::default() },
+                Link { availability: Some("ONLINE".into()), ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(package_availability(&pkg), Availability::Mixed { online: 1, total: 2 });
+        let offline = Link { availability: Some("OFFLINE".into()), ..Default::default() };
+        assert_eq!(link_availability(&offline), Availability::Offline);
+        let temp = Link { availability: Some("TEMP_UNAVAILABLE".into()), ..Default::default() };
+        assert_eq!(link_availability(&temp), Availability::Temporary);
     }
 
     #[test]

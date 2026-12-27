@@ -37,7 +37,9 @@ pub struct Package {
     pub speed: Option<i64>,
     pub status: Option<String>,
     pub hosts: Option<Vec<String>>,
+    #[serde(alias = "onlineCount", alias = "availableOnlineCount")]
     pub available_online_count: Option<i64>,
+    #[serde(alias = "offlineCount", alias = "availableOfflineCount")]
     pub available_offline_count: Option<i64>,
     #[serde(default)]
     pub links: Vec<Link>,
@@ -646,6 +648,7 @@ impl JdApi {
         self.call(
             "/downloadsV2/queryPackages",
             &[json!({
+                "availableOnlineCount": true, "availableOfflineCount": true,
                 "bytesLoaded": true, "bytesTotal": true, "childCount": true,
                 "comment": true, "enabled": true, "eta": true, "finished": true,
                 "hosts": true, "priority": true, "running": true, "saveTo": true, "speed": true,
@@ -659,7 +662,7 @@ impl JdApi {
         self.call(
             "/downloadsV2/queryLinks",
             &[json!({
-                "addedDate": true, "bytesLoaded": true, "bytesTotal": true,
+                "addedDate": true, "availability": true, "bytesLoaded": true, "bytesTotal": true,
                 "comment": true, "enabled": true, "eta": true, "extractionStatus": true,
                 "finished": true, "finishedDate": true, "host": true, "packageUUIDs": package_ids,
                 "priority": true, "running": true, "skipped": true, "speed": true,
