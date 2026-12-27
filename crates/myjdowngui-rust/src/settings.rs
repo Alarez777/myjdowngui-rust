@@ -401,16 +401,22 @@ fn config_editor(
             .stroke(Stroke::new(1.0, theme::BORDER))
             .inner_margin(egui::Margin::symmetric(10, 6))
             .show(ui, |ui| {
-                let label_width = (ui.available_width() * 0.56).clamp(180.0, 620.0);
+                let row_width = ui.available_width();
+                ui.set_min_width(row_width);
+                let label_width = (row_width * 0.56).clamp(200.0, 700.0);
+                let value_width = (row_width - label_width - 8.0).max(140.0);
+                let edit_width = (value_width - 36.0).clamp(80.0, 300.0);
                 ui.horizontal(|ui| {
                     ui.allocate_ui_with_layout(egui::vec2(label_width, 0.0), Layout::top_down(Align::LEFT), |ui| {
+                        ui.set_min_width(label_width);
                         let title = format!("{}: {}", short_interface(&entry.interface_name), humanize_key(&entry.key));
-                        ui.label(RichText::new(title).strong());
+                        ui.add(egui::Label::new(RichText::new(title).strong()).wrap());
                         if let Some(docs) = entry.docs.as_deref().filter(|d| !d.trim().is_empty()) {
-                            ui.label(RichText::new(docs).color(theme::MUTED).small());
+                            ui.add(egui::Label::new(RichText::new(docs).color(theme::MUTED).small()).wrap());
                         }
                     });
-                    ui.vertical(|ui| {
+                    ui.allocate_ui_with_layout(egui::vec2(value_width, 0.0), Layout::top_down(Align::LEFT), |ui| {
+                        ui.set_min_width(value_width);
                         ui.horizontal(|ui| {
                             let buf_key = format!(
                                 "{}|{}|{}|{}",
@@ -431,8 +437,9 @@ fn config_editor(
                                 "INT" | "LONG" => {
                                     let current = scalar_text(entry.value.as_ref());
                                     let mut text = buffers.get(&buf_key).cloned().unwrap_or(current);
-                                    let response = ui
-                                        .add(egui::TextEdit::singleline(&mut text).desired_width(190.0).hint_text("-"));
+                                    let response = ui.add(
+                                        egui::TextEdit::singleline(&mut text).desired_width(edit_width).hint_text("-"),
+                                    );
                                     if response.changed() {
                                         buffers.insert(buf_key.clone(), text.clone());
                                     }
@@ -450,8 +457,9 @@ fn config_editor(
                                 "STRING" => {
                                     let current = scalar_text(entry.value.as_ref());
                                     let mut text = buffers.get(&buf_key).cloned().unwrap_or(current);
-                                    let response = ui
-                                        .add(egui::TextEdit::singleline(&mut text).desired_width(280.0).hint_text("-"));
+                                    let response = ui.add(
+                                        egui::TextEdit::singleline(&mut text).desired_width(edit_width).hint_text("-"),
+                                    );
                                     if response.changed() {
                                         buffers.insert(buf_key.clone(), text.clone());
                                     }
@@ -492,7 +500,7 @@ fn config_editor(
                                         .unwrap_or_else(|| current.clone());
                                     egui::ComboBox::from_id_salt(format!("cfg_enum_{index}_{buf_key}"))
                                         .selected_text(selected)
-                                        .width(230.0)
+                                        .width(edit_width)
                                         .show_ui(ui, |ui| {
                                             for (name, label) in &options {
                                                 if ui.selectable_label(&current == name, label).clicked() {
@@ -965,6 +973,7 @@ fn extensions_page(ui: &mut Ui, lang: Lang, state: &mut SettingsState, commands:
             .inner_margin(egui::Margin::symmetric(10, 8))
             .show(ui, |ui| {
                 let width = ui.available_width();
+                ui.set_min_width(width);
                 let installed = extension.installed.unwrap_or(false);
                 let enabled = extension.enabled.unwrap_or(false);
                 ui.horizontal(|ui| {
@@ -1303,9 +1312,9 @@ impl App {
 
         egui::Panel::left("settings_sidebar")
             .resizable(false)
-            .default_size(178.0)
-            .min_size(178.0)
-            .max_size(178.0)
+            .default_size(208.0)
+            .min_size(208.0)
+            .max_size(208.0)
             .frame(egui::Frame::new().fill(theme::PANEL).inner_margin(egui::Margin::symmetric(8, 8)))
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().id_salt("settings_sidebar_scroll").show(ui, |ui| {
