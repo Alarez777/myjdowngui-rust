@@ -588,8 +588,13 @@ fn page_title(ui: &mut Ui, glyph: &str, title: &str, buttons: impl FnOnce(&mut U
 }
 
 fn general_page(ui: &mut Ui, lang: Lang, state: &mut SettingsState, commands: &mut Vec<Command>) {
+    let update_available = state.about.as_ref().is_some_and(|about| about.update_available);
     page_title(ui, icon::GEAR, tr(lang, "settings.general"), |ui| {
-        if ui.button(format!("{} {}", icon::MAGNIFYING_GLASS, tr(lang, "settings.find_update"))).clicked() {
+        if update_available {
+            if ui.button(format!("{} {}", icon::DOWNLOAD_SIMPLE, tr(lang, "settings.update_restart"))).clicked() {
+                state.system_confirm = Some(SystemAction::UpdateRestart);
+            }
+        } else if ui.button(format!("{} {}", icon::MAGNIFYING_GLASS, tr(lang, "settings.find_update"))).clicked() {
             commands.push(Command::RunUpdateCheck);
         }
         if ui.button(format!("{} {}", icon::ARROW_CLOCKWISE, tr(lang, "settings.restart_jd"))).clicked() {
@@ -673,11 +678,6 @@ fn general_page(ui: &mut Ui, lang: Lang, state: &mut SettingsState, commands: &m
             if about.update_available { " · " } else { "" },
             if about.update_available { tr(lang, "settings.update_available") } else { "" }
         ));
-        ui.horizontal_wrapped(|ui| {
-            if about.update_available && ui.button(tr(lang, "settings.update_restart")).clicked() {
-                state.system_confirm = Some(SystemAction::UpdateRestart);
-            }
-        });
         ui.add_space(8.0);
         ui.label(RichText::new(tr(lang, "settings.system_info")).strong());
         let system = &about.system;
